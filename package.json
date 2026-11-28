@@ -1,0 +1,33 @@
+{
+  "name": "mentroo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "stack:up": "docker compose up -d --wait && supabase start",
+    "stack:down": "supabase stop && docker compose down",
+    "stack:status": "supabase status",
+    "db:generate": "pnpm --filter @mentroo/db generate",
+    "db:migrate": "pnpm --filter @mentroo/db migrate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.4",
+    "@mentroo/tsconfig": "workspace:*",
+    "@types/node": "^24.19.2",
+    "supabase": "^2.122.1",
+    "tsup": "^8.5.1",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.10",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

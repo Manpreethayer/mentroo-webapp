@@ -1,0 +1,54 @@
+import type { NextConfig } from 'next';
+
+const dev = process.env.NODE_ENV !== 'production';
+const origin = (url: string | undefined, fallback: string) => {
+  const u = new URL(url ?? fallback);
+  return `${u.protocol}//${u.host}`;
+};
+const api = origin(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:4100');
+const collab = origin(process.env.NEXT_PUBLIC_COLLAB_URL, 'ws://localhost:4101');
+const supabase = origin(process.env.NEXT_PUBLIC_SUPABASE_URL, 'http://127.0.0.1:55321');
+/** Where signed file and recording URLs point: S3 when hosted, Supabase Storage locally. */
+const storage = process.env.NEXT_PUBLIC_STORAGE_ORIGIN ?? supabase;
+const turnstile = 'https://challenges.cloudflare.com';
+
+/**
+ * Scripts, connections and frames only from us and the services we use. Inline scripts stay
+ * allowed because Next.js needs them on statically rendered pages; React escapes user text.
+ */
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' ${turnstile}${dev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `media-src 'self' blob: ${storage}`,
+  "worker-src 'self' blob:",
+  `connect-src 'self' ${api} ${collab} ${supabase} ${storage} ${turnstile}${dev ? ' ws:' : ''}`,
+  `frame-src ${turnstile}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  ...(dev ? [] : ['upgrade-insecure-requests']),
+].join('; ');
+
+const securityHeaders = [
+  { key: 'Content-Security-Policy', value: csp },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=()' },
+  { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+];
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  reactStrictMode: true,
+  allowedDevOrigins: ['127.0.0.1'],
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders }];
+  },
+};
+
+export default nextConfig;

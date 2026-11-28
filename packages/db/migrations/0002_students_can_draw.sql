@@ -1,0 +1,1 @@
+ALTER TABLE "boards" ADD COLUMN "students_can_draw" boolean DEFAULT true NOT NULL;

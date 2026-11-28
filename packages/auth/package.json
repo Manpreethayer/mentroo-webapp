@@ -1,0 +1,29 @@
+{
+  "name": "@mentroo/auth",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@mentroo/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "fastify-plugin": "^5.1.0",
+    "jose": "^6.2.15"
+  },
+  "devDependencies": {
+    "@mentroo/tsconfig": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}
