@@ -1,10 +1,13 @@
 import type { IceServer, Presence, SfuDescription } from '@mentroo/shared';
 import type { Awareness } from 'y-protocols/awareness';
 import { api } from './api';
+import { batched } from './batch';
 
 type TrackName = 'audio' | 'video';
 
 export interface Participant {
+  /** Their connection to the call: someone on two devices is in it twice. */
+  id: string;
   userId: string;
   name: string;
   color: string;
@@ -37,6 +40,10 @@ const VIDEO_BITRATE = 600_000;
  */
 export const MAX_REMOTE_VIDEOS = 6;
 
+/** Cloudflare takes up to 64 tracks in one request. */
+const PULL_AT_ONCE = 50;
+const RETRY_MS = 2500;
+
 /**
  * A board's call over the Cloudflare Realtime SFU. One RTCPeerConnection per participant:
  * it publishes your mic and camera, and pulls the tracks of everyone else in the call. Who is
@@ -66,7 +73,21 @@ export class BoardCall {
     remotes: [],
   };
   private listeners = new Set<(s: CallState) => void>();
-  private onAwareness = () => this.syncPeers();
+  /** Who's in the call, as last seen: awareness also changes with every pointer move. */
+  private roster = '';
+  private published = '';
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  /** How many faces are on screen, and whose must be among them. */
+  private watching: { limit: number; first: string | null } = {
+    limit: MAX_REMOTE_VIDEOS,
+    first: null,
+  };
+  private onAwareness = batched(() => {
+    const roster = this.readRoster();
+    if (roster === this.roster) return;
+    this.roster = roster;
+    this.syncPeers();
+  }, 100);
 
   constructor(
     private boardId: string,
@@ -81,6 +102,26 @@ export class BoardCall {
 
   get snapshot() {
     return this.state;
+  }
+
+  /**
+   * Only receive the video that's on screen: hiding it, or showing one face, saves the rest of
+   * the download. Sound always comes from everyone.
+   */
+  watch(limit: number, first: string | null = null) {
+    if (this.watching.limit === limit && this.watching.first === first) return;
+    this.watching = { limit: Math.min(limit, MAX_REMOTE_VIDEOS), first };
+    this.syncPeers();
+  }
+
+  private readRoster() {
+    const people: unknown[] = [];
+    this.awareness.getStates().forEach((raw, clientId) => {
+      const s = raw as Partial<Presence>;
+      if (clientId !== this.awareness.clientID && s.media)
+        people.push([s.media, s.user?.name, s.user?.owner]);
+    });
+    return JSON.stringify(people);
   }
 
   /** Audio of everyone else, for the session recording. */
@@ -177,8 +218,10 @@ export class BoardCall {
   }
 
   /**
-   * Pull what we should receive from each person in the call; drop people who left. Audio from
-   * everyone; video from the host and then the earliest joiners, up to MAX_REMOTE_VIDEOS.
+   * Receive what we should from each person in the call; drop people who left. Audio from
+   * everyone; video for the faces on screen (`watch`): whoever must be shown, the host, then
+   * the people already being watched. Everything missing is asked for at once, so joining a
+   * call of thirty takes one exchange, not thirty.
    */
   private syncPeers() {
     if (!this.pc || !this.sessionId) return;
@@ -194,34 +237,45 @@ export class BoardCall {
           tracks: s.media.tracks,
         });
     });
-    // The host first, then whoever we're already watching (stable), then everyone else.
-    const order = [...this.pulled.keys()];
-    present.sort(
-      (a, b) =>
-        Number(b.owner) - Number(a.owner) ||
-        (order.indexOf(a.session) + 1 || 1e9) - (order.indexOf(b.session) + 1 || 1e9),
-    );
+    const rank = (p: (typeof present)[number]) =>
+      p.session === this.watching.first
+        ? 0
+        : p.owner
+          ? 1
+          : this.pulled.get(p.session)?.requested.has('video')
+            ? 2
+            : 3;
+    present.sort((a, b) => rank(a) - rank(b));
+
+    const missing: { session: string; track: TrackName }[] = [];
+    const unseen: string[] = [];
     let videos = 0;
     for (const p of present) {
-      const want: TrackName[] = [];
-      if (p.tracks.includes('audio')) want.push('audio');
-      if (p.tracks.includes('video') && videos < MAX_REMOTE_VIDEOS) {
-        want.push('video');
-        videos++;
-      }
       const entry = this.pulled.get(p.session) ?? {
         userId: p.userId,
         mids: new Map<string, TrackName>(),
         requested: new Set<TrackName>(),
       };
       this.pulled.set(p.session, entry);
-      const missing = want.filter((t) => !entry.requested.has(t));
-      if (!missing.length) continue;
-      for (const t of missing) entry.requested.add(t);
-      void this.negotiate(() => this.pull(p.session, missing)).catch(() => {
-        // Let the next awareness change try again.
-        for (const t of missing) entry.requested.delete(t);
-      });
+      const show = p.tracks.includes('video') && videos < this.watching.limit;
+      if (show) videos++;
+      const want: TrackName[] = [];
+      if (p.tracks.includes('audio')) want.push('audio');
+      if (show) want.push('video');
+      for (const track of want)
+        if (!entry.requested.has(track)) {
+          entry.requested.add(track);
+          missing.push({ session: p.session, track });
+        }
+      if (!show && entry.requested.has('video')) unseen.push(p.session);
+    }
+    for (let i = 0; i < missing.length; i += PULL_AT_ONCE) {
+      const batch = missing.slice(i, i + PULL_AT_ONCE);
+      void this.negotiate(() => this.pull(batch)).catch(() => this.tryAgain(batch));
+    }
+    for (const session of unseen) {
+      this.pulled.get(session)?.requested.delete('video');
+      void this.negotiate(() => this.dropVideo(session));
     }
     const here = new Set(present.map((p) => p.session));
     for (const remote of [...this.pulled.keys()])
@@ -229,20 +283,38 @@ export class BoardCall {
     this.publishRemotes();
   }
 
-  private async pull(remote: string, trackNames: TrackName[]) {
+  /** Tracks that didn't come (a blip, or they were still connecting): ask again shortly. */
+  private tryAgain(tracks: { session: string; track: TrackName }[]) {
+    for (const t of tracks) this.pulled.get(t.session)?.requested.delete(t.track);
+    this.retry ??= setTimeout(() => {
+      this.retry = null;
+      this.syncPeers();
+    }, RETRY_MS);
+  }
+
+  private async pull(wanted: { session: string; track: TrackName }[]) {
     const pc = this.pc;
     const sessionId = this.sessionId;
-    if (!pc || !sessionId || !trackNames.length) return;
+    // People may have left, or stopped being on screen, while this waited its turn.
+    const tracks = wanted.filter((t) => this.pulled.get(t.session)?.requested.has(t.track));
+    if (!pc || !sessionId || !tracks.length) return;
     const result = await api.media.pull(this.boardId, {
       sessionId,
-      remoteSessionId: remote,
-      trackNames,
+      tracks: tracks.map((t) => ({ remoteSessionId: t.session, trackName: t.track })),
     });
-    const entry = this.pulled.get(remote);
-    if (!entry) return;
-    for (const t of result.tracks) if (t.mid) entry.mids.set(t.mid, t.trackName as TrackName);
+    const failed: typeof tracks = [];
+    for (const t of result.tracks) {
+      const track = t.trackName as TrackName;
+      if (t.mid) this.pulled.get(t.remoteSessionId)?.mids.set(t.mid, track);
+      else failed.push({ session: t.remoteSessionId, track });
+    }
+    if (failed.length) this.tryAgain(failed);
     if (result.offer) {
       await pc.setRemoteDescription(result.offer);
+      // The SFU can reuse a line we switched off earlier; answering would leave it off.
+      const mids = new Set(result.tracks.map((t) => t.mid));
+      for (const t of pc.getTransceivers())
+        if (t.mid && mids.has(t.mid) && t.direction === 'inactive') t.direction = 'recvonly';
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       await api.media.renegotiate(this.boardId, {
@@ -253,16 +325,33 @@ export class BoardCall {
     this.publishRemotes();
   }
 
+  /** Someone left. */
   private async drop(remote: string) {
     const entry = this.pulled.get(remote);
+    if (!entry) return;
     this.pulled.delete(remote);
     this.streams.delete(remote);
     this.publishRemotes();
+    await this.close([...entry.mids.keys()]);
+  }
+
+  /** Someone's face is off screen: stop receiving it. Their sound carries on. */
+  private async dropVideo(remote: string) {
+    const entry = this.pulled.get(remote);
+    // Gone, or wanted again while this waited its turn.
+    if (!entry || entry.requested.has('video')) return;
+    const mids = [...entry.mids].filter(([, name]) => name === 'video').map(([mid]) => mid);
+    const stream = this.streams.get(remote);
+    for (const t of stream?.getVideoTracks() ?? []) stream?.removeTrack(t);
+    for (const mid of mids) entry.mids.delete(mid);
+    this.publishRemotes();
+    await this.close(mids);
+  }
+
+  private async close(mids: string[]) {
     const pc = this.pc;
     const sessionId = this.sessionId;
-    if (!entry || !pc || !sessionId || pc.signalingState === 'closed') return;
-    const mids = [...entry.mids.keys()];
-    if (!mids.length) return;
+    if (!mids.length || !pc || !sessionId || pc.signalingState === 'closed') return;
     for (const t of pc.getTransceivers())
       if (t.mid && mids.includes(t.mid)) t.direction = 'inactive';
     try {
@@ -307,6 +396,7 @@ export class BoardCall {
       const s = states.get(remote);
       const stream = this.streams.get(remote) ?? new MediaStream();
       remotes.push({
+        id: remote,
         userId: entry.userId,
         name: s?.user?.name ?? 'Someone',
         color: s?.user?.color ?? '#888',
@@ -316,6 +406,12 @@ export class BoardCall {
         hasAudio: stream.getAudioTracks().length > 0 && s?.media?.micOn !== false,
       });
     }
+    // Only when something on screen would change: every update redraws the call.
+    const published = JSON.stringify(
+      remotes.map(({ stream, ...p }) => [p, stream.getTracks().map((t) => t.id)]),
+    );
+    if (published === this.published) return;
+    this.published = published;
     this.set({ remotes });
   }
 
@@ -375,11 +471,16 @@ export class BoardCall {
     this.sessionId = null;
     this.pulled.clear();
     this.streams.clear();
+    this.roster = '';
+    this.published = '';
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     this.queue = Promise.resolve();
   }
 
   private teardown() {
     this.awareness.off('change', this.onAwareness);
+    this.onAwareness.cancel();
     this.awareness.setLocalStateField('media', null);
     this.closePeer();
     for (const t of this.localStream?.getTracks() ?? []) t.stop();

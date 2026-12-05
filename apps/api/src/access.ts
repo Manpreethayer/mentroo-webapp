@@ -15,6 +15,8 @@ const defaultName = (user: AuthUser) =>
 
 /** Every user gets a profile row on first contact; returns it. */
 export async function ensureProfile(db: Db, user: AuthUser) {
+  const [known] = await db.select().from(profiles).where(eq(profiles.id, user.id));
+  if (known) return known;
   const [row] = await db
     .insert(profiles)
     .values({ id: user.id, displayName: defaultName(user) })
@@ -34,7 +36,8 @@ export async function boardAccess(db: Db, boardId: string, userId: string) {
       boardMembers,
       and(eq(boardMembers.boardId, boards.id), eq(boardMembers.userId, userId)),
     )
-    .where(eq(boards.id, boardId));
+    // A deleted board is gone for everyone, its owner included (until they undo).
+    .where(and(eq(boards.id, boardId), isNull(boards.archivedAt)));
   return row ?? null;
 }
 

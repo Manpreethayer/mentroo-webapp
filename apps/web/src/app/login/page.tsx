@@ -108,7 +108,9 @@ function LoginForm() {
         <form onSubmit={sendCode} className="contents">
           <CardHeader>
             <CardTitle className="text-xl">
-              {mode === 'upgrade' ? 'Keep your boards and replays' : 'Sign in or create an account'}
+              {mode === 'upgrade'
+                ? 'Keep your boards and recordings'
+                : 'Sign in or create an account'}
             </CardTitle>
             <CardDescription>We’ll email you a 6-digit code. No password needed.</CardDescription>
           </CardHeader>

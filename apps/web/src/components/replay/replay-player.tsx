@@ -10,18 +10,22 @@ import Link from 'next/link';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Y from 'yjs';
+import { LogoMark } from '@/components/logo';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '@/components/ui/slider';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError, api } from '@/lib/api';
 import { blobToDataUrl, type FileMeta } from '@/lib/board-sync';
+import { applyCanvasBackground, excalidrawReady } from '@/lib/canvas-background';
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 const SPEEDS = [1, 1.5, 2];
+/** A snapshot of the board every this many changes, for fast seeking backwards. */
+const CHECKPOINT_EVERY = 400;
 
 interface Segment {
   offsetMs: number;
@@ -77,6 +81,20 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
   const [speed, setSpeed] = useState(1);
 
   useEffect(() => {
+    document.title = 'Recording · Mentroo';
+  }, []);
+
+  const dark = resolvedTheme === 'dark';
+  useEffect(() => {
+    if (!excalidraw) return;
+    const stop = new AbortController();
+    void excalidrawReady(excalidraw, stop.signal).then(() =>
+      applyCanvasBackground(excalidraw, dark),
+    );
+    return () => stop.abort();
+  }, [excalidraw, dark]);
+
+  useEffect(() => {
     api
       .replay(sessionId)
       .then(setData, (e) =>
@@ -103,25 +121,65 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
     };
   }, [data]);
 
-  const updates = useMemo(
-    () => data?.updates.map(([at, u]) => [at, b64.decode(u)] as const) ?? [],
-    [data],
-  );
+  const tRef = useRef(0);
+  tRef.current = t;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+
+  /* ---- the session's changes, fetched a page at a time; playback starts with the first */
+  const updates = useRef<(readonly [number, Uint8Array])[]>([]);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [allLoaded, setAllLoaded] = useState(false);
+
+  useEffect(() => {
+    if (!data) return;
+    let cancelled = false;
+    updates.current = [];
+    void (async () => {
+      let after: number | undefined;
+      for (;;) {
+        let page: Awaited<ReturnType<typeof api.replayUpdates>>;
+        try {
+          page = await api.replayUpdates(sessionId, after);
+        } catch {
+          // A dropped request: try that page again shortly.
+          await new Promise((r) => setTimeout(r, 1500));
+          if (cancelled) return;
+          continue;
+        }
+        if (cancelled) return;
+        for (const [at, u] of page.updates) updates.current.push([at, b64.decode(u)] as const);
+        setLoadedCount(updates.current.length);
+        if (page.next === null) break;
+        after = page.next;
+      }
+      setAllLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data, sessionId]);
+
   const duration = useMemo(() => {
     if (!data) return 0;
-    const lastUpdate = updates.at(-1)?.[0] ?? 0;
+    const lastUpdate = loadedCount ? (updates.current[loadedCount - 1]?.[0] ?? 0) : 0;
     const lastAudio = Math.max(0, ...segments.map((s) => s.offsetMs + s.durationMs));
     return Math.max(data.session.durationMs ?? 0, lastUpdate, lastAudio);
-  }, [data, updates, segments]);
+  }, [data, loadedCount, segments]);
 
-  /* ---- board at time t: replay the doc up to t (rebuilding when seeking backwards) */
+  /*
+   * ---- the board at time t. Going forward applies the next changes; going back restarts
+   * from the nearest snapshot (one every CHECKPOINT_EVERY changes), so a seek costs at most
+   * that many changes however long the session is.
+   */
   const state = useRef<{ doc: Y.Doc; applied: number; at: number } | null>(null);
+  const checkpoints = useRef<{ applied: number; at: number; snapshot: Uint8Array }[]>([]);
   const loadedFiles = useRef(new Set<string>());
 
-  const freshDoc = useCallback(() => {
+  const startDoc = useCallback(() => {
     const doc = new Y.Doc();
     if (data?.startState) Y.applyUpdate(doc, b64.decode(data.startState));
-    return { doc, applied: 0, at: -1 };
+    return doc;
   }, [data]);
 
   const render = useCallback(
@@ -162,34 +220,59 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
   const showAt = useCallback(
     (ms: number) => {
       if (!data || !excalidraw) return;
-      if (!state.current || ms < state.current.at) state.current = freshDoc();
-      const s = state.current;
+      const list = updates.current;
+      let s = state.current;
+      if (!s || ms < s.at) {
+        // Back in time: the last snapshot taken at or before `ms`, else the start.
+        const cp = checkpoints.current.findLast((c) => c.at <= ms);
+        const doc = startDoc();
+        if (cp) Y.applyUpdate(doc, cp.snapshot);
+        s?.doc.destroy();
+        s = { doc, applied: cp?.applied ?? 0, at: -1 };
+        state.current = s;
+      }
       let changed = s.at < 0;
-      while (s.applied < updates.length && (updates[s.applied]?.[0] ?? Infinity) <= ms) {
-        Y.applyUpdate(s.doc, updates[s.applied]?.[1] as Uint8Array);
+      while (s.applied < list.length && (list[s.applied]?.[0] ?? Infinity) <= ms) {
+        Y.applyUpdate(s.doc, list[s.applied]?.[1] as Uint8Array);
         s.applied++;
         changed = true;
+        const last = checkpoints.current.at(-1);
+        if (s.applied % CHECKPOINT_EVERY === 0 && (!last || last.applied < s.applied))
+          checkpoints.current.push({
+            applied: s.applied,
+            at: list[s.applied - 1]?.[0] ?? 0,
+            snapshot: Y.encodeStateAsUpdate(s.doc),
+          });
       }
       s.at = ms;
       if (changed) render(s.doc);
     },
-    [data, excalidraw, updates, freshDoc, render],
+    [data, excalidraw, startDoc, render],
   );
 
-  // Frame the whole session's work once, then show the start.
+  // Frame the session's work: from the first page at once, then again from the whole session
+  // once it's all here, unless playback has started (the view shouldn't jump mid-watch).
+  const framed = useRef<'none' | 'partial' | 'full'>('none');
   useEffect(() => {
-    if (!data || !excalidraw) return;
-    const end = freshDoc();
-    for (const [, u] of updates) Y.applyUpdate(end.doc, u);
-    render(end.doc);
+    if (!data || !excalidraw || (loadedCount === 0 && !allLoaded)) return;
+    const want = allLoaded ? 'full' : 'partial';
+    if (framed.current === 'full' || (framed.current === 'partial' && want === 'partial')) return;
+    if (framed.current === 'partial' && tRef.current > 0) {
+      framed.current = 'full';
+      return;
+    }
+    framed.current = want;
+    showAt(Number.POSITIVE_INFINITY);
     excalidraw.scrollToContent(undefined, { fitToContent: true });
-    state.current = null;
-    showAt(0);
-  }, [data, excalidraw, updates, freshDoc, render, showAt]);
+    showAt(tRef.current);
+  }, [data, excalidraw, loadedCount, allLoaded, showAt]);
+
+  // While paused past what's loaded, show newly arrived changes.
+  useEffect(() => {
+    if (loadedCount && !playingRef.current) showAt(tRef.current);
+  }, [loadedCount, showAt]);
 
   /* ---- clock: audio leads while a segment plays; otherwise wall time */
-  const tRef = useRef(0);
-  tRef.current = t;
   useEffect(() => {
     if (!playing) {
       for (const s of segments) s.audio.pause();
@@ -244,8 +327,8 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
           <CardHeader>
             <CardTitle className="text-xl">
               {error.code === 'sign_in_required'
-                ? 'Sign in to watch replays'
-                : 'Replay not available'}
+                ? 'Sign in to watch recordings'
+                : 'Recording not available'}
             </CardTitle>
             <CardDescription>{error.message}</CardDescription>
           </CardHeader>
@@ -276,8 +359,9 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
             <ArrowLeft /> Board
           </Link>
         </Button>
-        <div className="text-sm">
-          <span className="font-medium">Session replay</span>
+        <div className="flex items-center gap-2 text-sm">
+          <LogoMark className="size-6" />
+          <span className="font-medium">Recording</span>
           {started && (
             <span className="text-muted-foreground">
               {' · '}
@@ -290,9 +374,14 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
             </span>
           )}
         </div>
-        {data && !data.session.hasAudio && (
-          <span className="ml-auto text-muted-foreground text-xs">No audio was recorded</span>
-        )}
+        <span className="ml-auto flex items-center gap-3 text-muted-foreground text-xs">
+          {data && !allLoaded && (
+            <span className="inline-flex items-center gap-1.5">
+              <Spinner className="size-3" /> Loading the rest of the recording…
+            </span>
+          )}
+          {data && !data.session.hasAudio && <span>No audio was recorded</span>}
+        </span>
       </header>
       <div className="relative min-h-0 flex-1">
         {(!data || !audioReady) && (

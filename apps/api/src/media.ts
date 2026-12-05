@@ -12,6 +12,7 @@ export interface BoardMedia {
   readonly sfu: Sfu;
   register(sessionId: string, owner: SessionOwner): Promise<void>;
   owner(sessionId: string): Promise<SessionOwner | null>;
+  owners(sessionIds: string[]): Promise<Map<string, SessionOwner>>;
   withSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T>;
 }
 
@@ -38,6 +39,15 @@ export function createBoardMedia(sfu: Sfu, redis: Redis): BoardMedia {
     async owner(sessionId) {
       const raw = await redis.get(ownerKey(sessionId));
       return raw ? (JSON.parse(raw) as SessionOwner) : null;
+    },
+    async owners(sessionIds) {
+      const raw = await redis.mget(sessionIds.map(ownerKey));
+      const found = new Map<string, SessionOwner>();
+      for (const [i, id] of sessionIds.entries()) {
+        const o = raw[i];
+        if (o) found.set(id, JSON.parse(o) as SessionOwner);
+      }
+      return found;
     },
     async withSession(sessionId, fn) {
       const key = `media:sfu-lock:${sessionId}`;

@@ -1,9 +1,12 @@
 import {
   and,
   asc,
+  boardMembers,
   boards,
   desc,
   eq,
+  gt,
+  isNotNull,
   isNull,
   sessionAudio,
   sessions,
@@ -13,9 +16,14 @@ import {
 import {
   b64,
   LIMITS,
+  PageQuery,
+  pageOf,
   Replay,
+  ReplayUpdates,
+  ReplayUpdatesQuery,
   SESSION_CHANNEL,
   Session,
+  SessionListItem,
   type SessionSignal,
   Uuid,
 } from '@mentroo/shared';
@@ -23,6 +31,12 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { activeSession, currentUser, requireBoard } from '../access';
 import { HttpError } from '../app';
+import { decodeCursor, encodeCursor, toPage } from '../pages';
+
+const AUDIO_TYPES = new Set(['audio/webm', 'audio/ogg', 'audio/mp4']);
+/** Rows hold up to 100 ms of everyone's changes, so a page is read in modest bites. */
+const UPDATE_PAGE_ROWS = 500;
+const UPDATE_PAGE_BYTES = 2 * 1024 * 1024;
 
 const sessionView = (l: typeof sessions.$inferSelect, hasAudio: boolean): Session => ({
   id: l.id,
@@ -37,25 +51,90 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, redis, storage, config } = app.deps;
   const signal = (s: SessionSignal) => redis.publish(SESSION_CHANNEL, JSON.stringify(s));
 
+  /** Every replay on every board you're on (yours and shared), newest first, in pages. */
+  app.get(
+    '/sessions',
+    {
+      onRequest: app.authenticate,
+      schema: { querystring: PageQuery, response: { 200: pageOf(SessionListItem) } },
+    },
+    async (req) => {
+      const user = currentUser(req);
+      const limit = req.query.limit ?? 20;
+      const after = decodeCursor(req.query.cursor);
+      const rows = await db
+        .select({
+          session: sessions,
+          boardTitle: boards.title,
+          sort: sql<string>`${sessions.startedAt}::text`,
+          hasAudio: sql<boolean>`exists (select 1 from "session_audio" a where a.session_id = "sessions"."id")`,
+        })
+        .from(sessions)
+        .innerJoin(boards, eq(boards.id, sessions.boardId))
+        .innerJoin(
+          boardMembers,
+          and(eq(boardMembers.boardId, boards.id), eq(boardMembers.userId, user.id)),
+        )
+        .where(
+          and(
+            isNull(boards.archivedAt),
+            isNotNull(sessions.endedAt),
+            after
+              ? sql`(${sessions.startedAt}, ${sessions.id}) < (${after[0]}::timestamptz, ${after[1]}::uuid)`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(sessions.startedAt), desc(sessions.id))
+        .limit(limit + 1);
+      const page = toPage(rows, limit, (r) => encodeCursor(r.sort, r.session.id));
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map((r) => ({
+          ...sessionView(r.session, r.hasAudio),
+          boardTitle: r.boardTitle,
+        })),
+      };
+    },
+  );
+
+  /** A board's sessions, newest first, in pages. */
   app.get(
     '/boards/:id/sessions',
     {
       onRequest: app.authenticateGuest,
-      schema: { params: z.object({ id: Uuid }), response: { 200: z.array(Session) } },
+      schema: {
+        params: z.object({ id: Uuid }),
+        querystring: PageQuery,
+        response: { 200: pageOf(Session) },
+      },
     },
     async (req) => {
       const user = currentUser(req);
       await requireBoard(db, req.params.id, user.id);
+      const limit = req.query.limit ?? 20;
+      const after = decodeCursor(req.query.cursor);
       const rows = await db
         .select({
           session: sessions,
-          hasAudio: sql<boolean>`exists (select 1 from ${sessionAudio} where ${sessionAudio.sessionId} = ${sessions.id})`,
+          sort: sql<string>`${sessions.startedAt}::text`,
+          hasAudio: sql<boolean>`exists (select 1 from "session_audio" a where a.session_id = "sessions"."id")`,
         })
         .from(sessions)
-        .where(eq(sessions.boardId, req.params.id))
-        .orderBy(desc(sessions.startedAt))
-        .limit(200);
-      return rows.map((r) => sessionView(r.session, r.hasAudio));
+        .where(
+          and(
+            eq(sessions.boardId, req.params.id),
+            after
+              ? sql`(${sessions.startedAt}, ${sessions.id}) < (${after[0]}::timestamptz, ${after[1]}::uuid)`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(sessions.startedAt), desc(sessions.id))
+        .limit(limit + 1);
+      const page = toPage(rows, limit, (r) => encodeCursor(r.sort, r.session.id));
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map((r) => sessionView(r.session, r.hasAudio)),
+      };
     },
   );
 
@@ -86,7 +165,7 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
       if (!session) {
         const other = await activeSession(db, board.id);
         if (other) return sessionView(other, false);
-        throw new HttpError(500, 'internal', 'Could not start the session.');
+        throw new HttpError(500, 'internal', 'Could not start recording.');
       }
       await db.update(boards).set({ lastSessionAt: now }).where(eq(boards.id, board.id));
       await signal({
@@ -148,11 +227,14 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
       const user = currentUser(req);
       const session = await ownSession(req.params.id, user.id);
       if (session.endedAt && Date.now() - session.endedAt.getTime() > 60_000)
-        throw new HttpError(409, 'session_ended', 'This session has ended.');
+        throw new HttpError(409, 'session_ended', 'This recording has stopped.');
       const body = req.body as Buffer;
       if (!Buffer.isBuffer(body) || body.length === 0)
         throw new HttpError(400, 'bad_request', 'Empty audio chunk.');
       const mime = (req.headers['content-type'] ?? 'audio/webm').split(';')[0] ?? 'audio/webm';
+      // What MediaRecorder produces (Chrome and Firefox: webm/ogg; Safari: mp4). Nothing else
+      // is stored, so a recording can't be swapped for another kind of file.
+      if (!AUDIO_TYPES.has(mime)) throw new HttpError(415, 'unsupported', 'Not an audio file.');
       const { segment, chunk } = req.params;
       const key = `boards/${session.boardId}/sessions/${session.id}/audio/${segment}-${String(chunk).padStart(6, '0')}`;
       await storage.put(config.S3_BUCKET_RECORDINGS, key, body, mime);
@@ -184,17 +266,8 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const user = currentUser(req);
-      const [session] = await db.select().from(sessions).where(eq(sessions.id, req.params.id));
-      if (!session) throw new HttpError(404, 'not_found', 'Session not found.');
-      const { role } = await requireBoard(db, session.boardId, user.id);
-      if (role === 'owner' && user.isAnonymous)
-        throw new HttpError(403, 'sign_in_required', 'Sign in to keep and watch your replays.');
+      const session = await watchableSession(req.params.id, user);
 
-      const updates = await db
-        .select({ at: sessionUpdates.at, update: sessionUpdates.update })
-        .from(sessionUpdates)
-        .where(eq(sessionUpdates.sessionId, session.id))
-        .orderBy(asc(sessionUpdates.id));
       const audioRows = await db
         .select()
         .from(sessionAudio)
@@ -222,22 +295,76 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
         })),
       );
 
-      const start = session.startedAt.getTime();
       reply.header('cache-control', 'private, max-age=60');
       return {
         session: sessionView(session, audio.length > 0),
         startState: session.startState ? b64.encode(session.startState) : '',
-        updates: updates.map(
-          (u) => [Math.max(0, u.at.getTime() - start), b64.encode(u.update)] as [number, string],
-        ),
         audio,
       };
     },
   );
 
+  /**
+   * The session's changes in order, a page at a time: up to UPDATE_PAGE_ROWS rows or about
+   * UPDATE_PAGE_BYTES, whichever comes first, so no single response or query grows with the
+   * length of the session. The player starts as soon as the first page arrives.
+   */
+  app.get(
+    '/sessions/:id/updates',
+    {
+      onRequest: app.authenticateGuest,
+      config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
+      schema: {
+        params: z.object({ id: Uuid }),
+        querystring: ReplayUpdatesQuery,
+        response: { 200: ReplayUpdates },
+      },
+    },
+    async (req, reply) => {
+      const user = currentUser(req);
+      const session = await watchableSession(req.params.id, user);
+      const rows = await db
+        .select({ id: sessionUpdates.id, at: sessionUpdates.at, update: sessionUpdates.update })
+        .from(sessionUpdates)
+        .where(
+          and(
+            eq(sessionUpdates.sessionId, session.id),
+            gt(sessionUpdates.id, req.query.after ?? 0),
+          ),
+        )
+        .orderBy(asc(sessionUpdates.id))
+        .limit(UPDATE_PAGE_ROWS + 1);
+      const start = session.startedAt.getTime();
+      const updates: [number, string][] = [];
+      let bytes = 0;
+      let next: number | null = null;
+      for (const [i, r] of rows.entries()) {
+        if (i === UPDATE_PAGE_ROWS || (updates.length > 0 && bytes > UPDATE_PAGE_BYTES)) {
+          next = rows[i - 1]?.id ?? null;
+          break;
+        }
+        bytes += r.update.byteLength;
+        updates.push([Math.max(0, r.at.getTime() - start), b64.encode(r.update)]);
+      }
+      // A finished session never changes, so a page can be cached.
+      reply.header('cache-control', session.endedAt ? 'private, max-age=3600' : 'no-store');
+      return { updates, next };
+    },
+  );
+
+  /** Anyone on the board can watch; a guest host is asked to sign in first. */
+  async function watchableSession(sessionId: string, user: { id: string; isAnonymous: boolean }) {
+    const [session] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
+    if (!session) throw new HttpError(404, 'not_found', 'Recording not found.');
+    const { role } = await requireBoard(db, session.boardId, user.id);
+    if (role === 'owner' && user.isAnonymous)
+      throw new HttpError(403, 'sign_in_required', 'Sign in to keep and watch your recordings.');
+    return session;
+  }
+
   async function ownSession(sessionId: string, userId: string) {
     const [session] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
-    if (!session) throw new HttpError(404, 'not_found', 'Session not found.');
+    if (!session) throw new HttpError(404, 'not_found', 'Recording not found.');
     await requireBoard(db, session.boardId, userId, 'owner');
     return session;
   }

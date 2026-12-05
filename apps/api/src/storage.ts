@@ -34,13 +34,30 @@ export function createStorage(config: Config): Storage {
   return {
     async put(bucket, key, body, contentType) {
       await client.send(
-        new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }),
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          // Opened directly, a stored file downloads instead of rendering: an uploaded SVG (or
+          // anything mislabelled) can't run script on the storage domain. The app fetches
+          // the bytes, so this changes nothing for it.
+          ContentDisposition: 'attachment',
+        }),
       );
     },
     signedUrl(bucket, key, expiresIn = 3600) {
-      return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), {
-        expiresIn,
-      });
+      return getSignedUrl(
+        client,
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ResponseContentDisposition: 'attachment',
+        }),
+        {
+          expiresIn,
+        },
+      );
     },
     async deletePrefix(bucket, prefix) {
       let token: string | undefined;

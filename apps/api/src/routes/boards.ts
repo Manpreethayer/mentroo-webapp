@@ -1,6 +1,7 @@
 import { and, boardMembers, boards, desc, eq, isNotNull, isNull, sql } from '@mentroo/db';
 import {
   Board,
+  BoardListQuery,
   BoardSettingsBody,
   BoardSummary,
   BoardTitleBody,
@@ -8,6 +9,7 @@ import {
   LIMITS,
   PEOPLE_CHANNEL,
   type PeopleSignal,
+  pageOf,
   QuickBoardBody,
   Uuid,
 } from '@mentroo/shared';
@@ -15,6 +17,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { boardAccess, boardView, currentUser, ensureProfile, requireBoard } from '../access';
 import { HttpError } from '../app';
+import { closeBoards, eraseBoard } from '../cleanup';
+import { decodeCursor, encodeCursor, toPage } from '../pages';
 
 const Params = z.object({ id: Uuid });
 
@@ -23,33 +27,92 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
   const view = (board: typeof boards.$inferSelect, role: 'owner' | 'participant') =>
     boardView(db, { invites, webUrl: config.WEB_URL }, board, role);
 
-  /** The owner's dashboard: saved, unarchived boards, most recently used first. */
+  /**
+   * A page of boards, most recent first: `owned` (your dashboard: saved, not deleted), `shared`
+   * (boards other people invited you to) or `deleted` (yours, newest deletion first). `q`
+   * searches names.
+   */
   app.get(
     '/boards',
-    { onRequest: app.authenticate, schema: { response: { 200: z.array(BoardSummary) } } },
+    {
+      onRequest: app.authenticate,
+      schema: { querystring: BoardListQuery, response: { 200: pageOf(BoardSummary) } },
+    },
     async (req) => {
       const user = currentUser(req);
       await ensureProfile(db, user);
-      const rows = await db
+      const scope = req.query.scope ?? 'owned';
+      const limit = req.query.limit ?? 24;
+      const after = decodeCursor(req.query.cursor);
+      const sortKey =
+        scope === 'deleted'
+          ? sql`${boards.archivedAt}`
+          : scope === 'shared'
+            ? sql`coalesce(${boards.lastSessionAt}, ${boardMembers.joinedAt})`
+            : sql`coalesce(${boards.lastSessionAt}, ${boards.savedAt})`;
+      const scoped =
+        scope === 'shared'
+          ? and(
+              eq(boardMembers.userId, user.id),
+              eq(boardMembers.role, 'participant'),
+              isNull(boards.archivedAt),
+            )
+          : scope === 'deleted'
+            ? and(eq(boards.ownerId, user.id), isNotNull(boards.archivedAt))
+            : and(
+                eq(boards.ownerId, user.id),
+                isNotNull(boards.savedAt),
+                isNull(boards.archivedAt),
+              );
+      // A literal match: % and _ in what was typed aren't wildcards.
+      const q = req.query.q?.replace(/[\\%_]/g, (c) => `\\${c}`);
+      const base = db
         .select({
           id: boards.id,
           title: boards.title,
           savedAt: boards.savedAt,
+          createdAt: boards.createdAt,
           lastSessionAt: boards.lastSessionAt,
+          archivedAt: boards.archivedAt,
+          sort: sql<string>`${sortKey}::text`,
           // Written out by hand: inside a select list Drizzle drops the table from column
           // names, so `sessions.board_id = boards.id` would compare the subquery with itself.
           sessionCount: sql<number>`(select count(*)::int from "sessions" s where s.board_id = "boards"."id" and s.ended_at is not null)`,
+          memberCount: sql<number>`(select count(*)::int from "board_members" m where m.board_id = "boards"."id")`,
+          ownerName: sql<
+            string | null
+          >`(select p.display_name from "profiles" p where p.id = "boards"."owner_id")`,
         })
-        .from(boards)
+        .from(boards);
+      const rows = await (scope === 'shared'
+        ? base.innerJoin(boardMembers, eq(boardMembers.boardId, boards.id))
+        : base
+      )
         .where(
-          and(eq(boards.ownerId, user.id), isNotNull(boards.savedAt), isNull(boards.archivedAt)),
+          and(
+            scoped,
+            q ? sql`${boards.title} ilike ${`%${q}%`}` : undefined,
+            after
+              ? sql`(${sortKey}, ${boards.id}) < (${after[0]}::timestamptz, ${after[1]}::uuid)`
+              : undefined,
+          ),
         )
-        .orderBy(desc(sql`coalesce(${boards.lastSessionAt}, ${boards.savedAt})`));
-      return rows.map((r) => ({
-        ...r,
-        savedAt: (r.savedAt ?? new Date()).toISOString(),
-        lastSessionAt: r.lastSessionAt?.toISOString() ?? null,
-      }));
+        .orderBy(desc(sortKey), desc(boards.id))
+        .limit(limit + 1);
+      const page = toPage(rows, limit, (r) => encodeCursor(r.sort, r.id));
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map((r) => ({
+          id: r.id,
+          title: r.title,
+          savedAt: (r.savedAt ?? r.createdAt).toISOString(),
+          lastSessionAt: r.lastSessionAt?.toISOString() ?? null,
+          sessionCount: r.sessionCount,
+          memberCount: r.memberCount,
+          ownerName: scope === 'shared' ? r.ownerName : null,
+          deletedAt: r.archivedAt?.toISOString() ?? null,
+        })),
+      };
     },
   );
 
@@ -78,6 +141,9 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
         savedAt: (board.savedAt ?? board.createdAt).toISOString(),
         lastSessionAt: null,
         sessionCount: 0,
+        memberCount: 1,
+        ownerName: null,
+        deletedAt: null,
       };
     },
   );
@@ -97,7 +163,27 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
-  /** Archive: the board leaves the dashboard; it and its replays are kept. */
+  /** Undo an archive: the board comes back to the dashboard. */
+  app.post(
+    '/boards/:id/restore',
+    { onRequest: app.authenticate, schema: { params: Params } },
+    async (req) => {
+      const user = currentUser(req);
+      const [row] = await db
+        .update(boards)
+        .set({ archivedAt: null })
+        .where(and(eq(boards.id, req.params.id), eq(boards.ownerId, user.id)))
+        .returning({ id: boards.id });
+      if (!row) throw new HttpError(404, 'not_found', 'Board not found.');
+      return { ok: true };
+    },
+  );
+
+  /**
+   * Delete (shown as "Delete board"; stored as an archive so the owner can undo). The board leaves
+   * the dashboard and stops working for everyone: its link, the board, its replays. Anyone on it
+   * now is shown out, and a session in progress ends.
+   */
   app.delete(
     '/boards/:id',
     { onRequest: app.authenticate, schema: { params: Params } },
@@ -109,6 +195,29 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(and(eq(boards.id, req.params.id), eq(boards.ownerId, user.id)))
         .returning({ id: boards.id });
       if (!row) throw new HttpError(404, 'not_found', 'Board not found.');
+      await closeBoards(app.deps, [row.id]);
+      return { ok: true };
+    },
+  );
+
+  /** Erase a deleted board now, instead of waiting for it to be erased on its own. */
+  app.delete(
+    '/boards/:id/forever',
+    { onRequest: app.authenticate, schema: { params: Params } },
+    async (req) => {
+      const user = currentUser(req);
+      const [row] = await db
+        .select({ id: boards.id })
+        .from(boards)
+        .where(
+          and(
+            eq(boards.id, req.params.id),
+            eq(boards.ownerId, user.id),
+            isNotNull(boards.archivedAt),
+          ),
+        );
+      if (!row) throw new HttpError(404, 'not_found', 'Board not found.');
+      await eraseBoard(app.deps, row.id);
       return { ok: true };
     },
   );
@@ -167,7 +276,10 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
       await ensureProfile(db, user);
       const existing = await boardAccess(db, req.params.id, user.id);
       if (existing) return view(existing.board, existing.role);
-      const [board] = await db.select().from(boards).where(eq(boards.id, req.params.id));
+      const [board] = await db
+        .select()
+        .from(boards)
+        .where(and(eq(boards.id, req.params.id), isNull(boards.archivedAt)));
       if (!board || !invites.verify(board.id, board.inviteVersion, req.body.token))
         throw new HttpError(
           404,

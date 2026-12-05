@@ -1,0 +1,184 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { createHmac, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { HocuspocusProvider } from '@hocuspocus/provider';
+import {
+  asc,
+  boardMembers,
+  boards,
+  createDb,
+  eq,
+  profiles,
+  sessions,
+  sessionUpdates,
+} from '@mentroo/db';
+import { testDatabase } from '@mentroo/db/testing';
+import { PEOPLE_CHANNEL, type PeopleSignal, SESSION_CHANNEL } from '@mentroo/shared';
+import { Redis } from 'ioredis';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+
+/** Two real collab servers sharing one board, as when hosted on more than one machine. */
+const pg = await testDatabase('collab');
+const SECRET = 'a-jwt-secret-that-only-these-tests-use';
+const SUPABASE_URL = 'http://auth.test';
+const PORTS = [4191, 4192] as const;
+
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+function tokenFor(id: string) {
+  const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({
+    sub: id,
+    iss: `${SUPABASE_URL}/auth/v1`,
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}`;
+  return `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`;
+}
+const until = async (what: string, ok: () => boolean | Promise<boolean>) => {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`timed out: ${what}`);
+};
+
+describe.skipIf(!pg)('two collab servers', () => {
+  const { db, close } = createDb(pg?.url ?? '', { max: 2 });
+  const redis = new Redis('redis://127.0.0.1:6380/10');
+  const servers: ChildProcess[] = [];
+  const people: ReturnType<typeof connect>[] = [];
+  const boardId = randomUUID();
+  const host = randomUUID();
+  const asha = randomUUID();
+  const ravi = randomUUID();
+
+  function connect(userId: string, port: number) {
+    const events: string[] = [];
+    const doc = new Y.Doc();
+    const provider = new HocuspocusProvider({
+      url: `ws://127.0.0.1:${port}`,
+      name: boardId,
+      document: doc,
+      token: tokenFor(userId),
+      onStateless: ({ payload }) => events.push(JSON.parse(payload).type),
+    });
+    return { provider, doc, events, map: doc.getMap('elements') };
+  }
+
+  beforeAll(async () => {
+    await redis.flushdb();
+    for (const id of [host, asha, ravi])
+      await db.insert(profiles).values({ id, displayName: 'Someone' });
+    await db.insert(boards).values({ id: boardId, ownerId: host, title: 'Test' });
+    await db.insert(boardMembers).values([
+      { boardId, userId: host, role: 'owner' },
+      { boardId, userId: asha, role: 'participant' },
+      { boardId, userId: ravi, role: 'participant' },
+    ]);
+    for (const port of PORTS)
+      servers.push(
+        spawn(
+          process.execPath,
+          ['--import', 'tsx', '--conditions=@mentroo/source', 'src/index.ts'],
+          {
+            env: {
+              ...process.env,
+              COLLAB_PORT: String(port),
+              COLLAB_REDIS_SYNC: 'true',
+              DATABASE_URL: pg?.url,
+              REDIS_URL: 'redis://127.0.0.1:6380/10',
+              SUPABASE_URL,
+              SUPABASE_JWT_SECRET: SECRET,
+            },
+            stdio: 'inherit',
+          },
+        ),
+      );
+    for (const port of PORTS)
+      await until('server up', () =>
+        fetch(`http://127.0.0.1:${port}/healthz`).then(
+          (r) => r.ok,
+          () => false,
+        ),
+      );
+  });
+  afterAll(async () => {
+    for (const p of people) p.provider.destroy();
+    const exits = servers.map((s) => once(s, 'exit'));
+    for (const s of servers) s.kill('SIGTERM');
+    await Promise.all(exits);
+    redis.disconnect();
+    await close();
+    await pg?.drop();
+  });
+
+  it('syncs, records one complete replay, and only removes the person removed', async () => {
+    const h = connect(host, PORTS[0]);
+    const a = connect(asha, PORTS[0]);
+    const r = connect(ravi, PORTS[1]);
+    people.push(h, a, r);
+    await until('all synced', () => people.every((p) => p.provider.isSynced));
+
+    h.map.set('before', 1);
+    await until('crosses servers', () => r.map.get('before') === 1);
+
+    // Both servers record: people draw on each at once, from the moment it starts.
+    const [session] = await db.insert(sessions).values({ boardId, startedBy: host }).returning();
+    const sessionId = session?.id as string;
+    await redis.publish(
+      SESSION_CHANNEL,
+      JSON.stringify({
+        boardId,
+        event: { type: 'session.started', sessionId, startedAt: new Date().toISOString() },
+      }),
+    );
+    for (let i = 0; i < 40; i++) {
+      h.map.set(`h${i % 4}`, i);
+      r.map.set(`r${i % 4}`, i);
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    await until('everyone agrees', () => {
+      const all = people.map((p) => JSON.stringify(Object.entries(p.map.toJSON()).sort()));
+      return all[0] === all[1] && all[1] === all[2];
+    });
+    const final = h.map.toJSON();
+    await redis.publish(
+      SESSION_CHANNEL,
+      JSON.stringify({ boardId, event: { type: 'session.ended', sessionId } }),
+    );
+    await until('told it ended', () => people.every((p) => p.events.includes('session.ended')));
+    // Once each, not once per server.
+    for (const p of people) expect(p.events).toEqual(['session.started', 'session.ended']);
+
+    await until('replay written and complete', async () => {
+      const [s] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
+      if (!s?.startState) return false;
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, s.startState);
+      const rows = await db
+        .select()
+        .from(sessionUpdates)
+        .where(eq(sessionUpdates.sessionId, sessionId))
+        .orderBy(asc(sessionUpdates.id));
+      for (const u of rows) Y.applyUpdate(doc, u.update);
+      const got = doc.getMap('elements').toJSON();
+      return Object.keys(final).every((k) => got[k] === final[k]);
+    });
+
+    // The bug this guards against: everyone on the *other* server was told they'd been removed.
+    for (const p of people) p.events.length = 0;
+    await redis.publish(
+      PEOPLE_CHANNEL,
+      JSON.stringify({ boardId, action: 'mute', userId: asha } satisfies PeopleSignal),
+    );
+    await redis.publish(
+      PEOPLE_CHANNEL,
+      JSON.stringify({ boardId, action: 'remove', userId: asha } satisfies PeopleSignal),
+    );
+    await until('removed', () => a.events.includes('board.removed'));
+    await new Promise((x) => setTimeout(x, 800));
+    expect(a.events).toEqual(['call.muted', 'board.removed']);
+    expect(h.events).toEqual([]);
+    expect(r.events).toEqual([]);
+  });
+});

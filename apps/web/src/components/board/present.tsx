@@ -30,7 +30,7 @@ export function PresentButton({
       <TooltipTrigger asChild>
         <Button
           variant="outline"
-          className="h-9 bg-card shadow-xs"
+          className="h-9"
           aria-label="Present"
           onClick={() => presence.present()}
         >
@@ -113,7 +113,7 @@ export function PresentBar({
             </Button>
           </>
         ) : (
-          <span className="px-1 text-muted-foreground">
+          <span className="hidden px-1 text-muted-foreground sm:inline">
             Everyone follows your view. Draw frames (F) to make slides.
           </span>
         )}
@@ -129,7 +129,7 @@ export function PresentBar({
   return (
     <Bar>
       <span className="flex items-center gap-2 px-2">
-        <Presentation className="size-4 text-primary" />
+        <Presentation className="size-4 text-brand" />
         <span>
           <span className="font-medium">{presenter.name}</span> is presenting
           {presenter.total > 0 && (
@@ -151,7 +151,7 @@ export function PresentBar({
 
 function Bar({ children }: { children: React.ReactNode }) {
   return (
-    <div className="-translate-x-1/2 pointer-events-auto absolute bottom-32 left-1/2 max-w-[calc(100vw-1.5rem)] sm:bottom-16 z-10 flex h-11 items-center gap-1 rounded-xl border bg-card px-1.5 text-sm shadow-lg">
+    <div className="-translate-x-1/2 pointer-events-auto absolute bottom-[11.5rem] left-1/2 max-w-[calc(100vw-1.5rem)] min-[1180px]:bottom-24 z-10 flex h-11 items-center gap-1 rounded-xl border bg-card px-1.5 text-sm shadow-lg">
       {children}
     </div>
   );

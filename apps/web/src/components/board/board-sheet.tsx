@@ -1,0 +1,286 @@
+'use client';
+
+import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type { Me } from '@mentroo/shared';
+import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, X } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Fragment, useRef, useState } from 'react';
+import { NewBoardDialog } from '@/components/app/new-board-dialog';
+import { SearchDialog } from '@/components/app/search-dialog';
+import { NavButton, NavHeading, SidebarContent } from '@/components/app/sidebar';
+import { LogoMark, Wordmark } from '@/components/logo';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { cn } from '@/lib/utils';
+
+interface BoardActionProps {
+  me: Me;
+  boardId: string;
+  isOwner: boolean;
+  excalidraw: ExcalidrawImperativeAPI | null;
+  onSessions: () => void;
+}
+
+interface BoardAction {
+  key: string;
+  icon: React.ReactNode;
+  label: string;
+  run: () => void;
+  destructive?: boolean;
+}
+
+/** What you can do with the board you're on, and the dialog Clear board needs. */
+function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: BoardActionProps) {
+  const router = useRouter();
+  const [clearing, setClearing] = useState(false);
+
+  const openDialog = (name: 'imageExport' | 'help') =>
+    excalidraw?.updateScene({
+      appState: { openDialog: { name } },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+
+  /** Delete everything on the board, as one step the host can undo. */
+  const clearBoard = () => {
+    if (!excalidraw) return;
+    const elements = excalidraw.getSceneElementsIncludingDeleted().map((el) =>
+      el.isDeleted
+        ? el
+        : ({
+            ...el,
+            isDeleted: true,
+            version: el.version + 1,
+            versionNonce: Math.floor(Math.random() * 2 ** 31),
+            updated: Date.now(),
+          } as ExcalidrawElement),
+    );
+    excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  };
+
+  const actions: BoardAction[] = [
+    { key: 'sessions', icon: <History />, label: 'Recordings', run: onSessions },
+    {
+      key: 'export',
+      icon: <ImageDown />,
+      label: 'Export image',
+      run: () => openDialog('imageExport'),
+    },
+    // Only the host can wipe the board.
+    ...(isOwner
+      ? [
+          {
+            key: 'clear',
+            icon: <Eraser />,
+            label: 'Clear board',
+            run: () => setClearing(true),
+            destructive: true,
+          },
+        ]
+      : []),
+    {
+      key: 'help',
+      icon: <CircleHelp />,
+      label: 'Shortcuts and help',
+      run: () => openDialog('help'),
+    },
+    ...(me.isGuest && isOwner
+      ? [
+          {
+            key: 'sign-in',
+            icon: <LogIn />,
+            label: 'Sign in to keep this board',
+            run: () => router.push(`/login?next=${encodeURIComponent(`/b/${boardId}`)}`),
+          },
+        ]
+      : []),
+  ];
+
+  const dialogs = (
+    <AlertDialog open={clearing} onOpenChange={setClearing}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Clear the board?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Everything on it is removed for everyone. You can undo it straight after (Ctrl/⌘+Z).
+            Earlier recordings keep what was drawn.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={clearBoard}>
+            Clear board
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  return { actions, dialogs };
+}
+
+/**
+ * The board's own menu, opened from its name in the top-left badge (as a file name opens a
+ * file's menu): recordings, export, clear, help.
+ */
+export function BoardMenu({
+  children,
+  ...props
+}: BoardActionProps & { children: React.ReactNode }) {
+  const { actions, dialogs } = useBoardActions(props);
+  // An action that opens a dialog runs once the menu has closed and let go of focus.
+  const pending = useRef<(() => void) | null>(null);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="w-60"
+          onCloseAutoFocus={(e) => {
+            const run = pending.current;
+            if (!run) return;
+            pending.current = null;
+            e.preventDefault();
+            run();
+          }}
+        >
+          {actions.map((a) => (
+            <Fragment key={a.key}>
+              {a.key === 'help' && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                variant={a.destructive ? 'destructive' : 'default'}
+                onSelect={() => {
+                  pending.current = a.run;
+                  // If the menu's close event doesn't come (focus already elsewhere), run anyway.
+                  window.setTimeout(() => {
+                    if (pending.current !== a.run) return;
+                    pending.current = null;
+                    a.run();
+                  }, 250);
+                }}
+              >
+                {a.icon} {a.label}
+              </DropdownMenuItem>
+            </Fragment>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {dialogs}
+    </>
+  );
+}
+
+/**
+ * Mentroo's sidebar on a board, as a sheet over the canvas: everywhere else you can go. The
+ * board's own actions live in its menu (BoardMenu); on phones, where there's no badge to open
+ * it from, the sheet lists them too.
+ */
+export function BoardSheet({
+  className,
+  ...props
+}: BoardActionProps & {
+  className?: string;
+}) {
+  const { me } = props;
+  const mobile = useDevice().editor.isMobile;
+  const { actions, dialogs } = useBoardActions(props);
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [searching, setSearching] = useState(false);
+
+  /** Run after the sheet has closed, so focus and dialogs land on the board. */
+  const then = (fn: () => void) => () => {
+    setOpen(false);
+    window.setTimeout(fn, 150);
+  };
+
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="icon"
+        aria-label="Open sidebar"
+        title="Sidebar"
+        onClick={() => setOpen(true)}
+        className={cn('pointer-events-auto rounded-lg', className)}
+      >
+        <PanelLeft />
+      </Button>
+
+      <Sheet open={open} onOpenChange={setOpen}>
+        <SheetContent side="left" className="p-0 data-[side=left]:w-72" showCloseButton={false}>
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <SidebarContent
+            me={me}
+            onNewBoard={then(() => setCreating(true))}
+            onSearch={then(() => setSearching(true))}
+            onNavigate={() => setOpen(false)}
+            searchShortcut={false}
+            header={
+              <div className="mb-2 flex items-center gap-2 px-1.5 py-1">
+                <Link
+                  href={me.isGuest ? '/' : '/dashboard'}
+                  className="flex items-center gap-2"
+                  onClick={() => setOpen(false)}
+                >
+                  <LogoMark className="size-6" />
+                  <Wordmark className="text-base" />
+                </Link>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="ml-auto"
+                  aria-label="Close menu"
+                  onClick={() => setOpen(false)}
+                >
+                  <X />
+                </Button>
+              </div>
+            }
+          >
+            {(mobile || me.isGuest) && (
+              <>
+                <NavHeading>This board</NavHeading>
+                {actions.map((a) => (
+                  <NavButton
+                    key={a.key}
+                    icon={a.icon}
+                    destructive={a.destructive}
+                    onClick={then(a.run)}
+                  >
+                    {a.label}
+                  </NavButton>
+                ))}
+                {!me.isGuest && <NavHeading>Mentroo</NavHeading>}
+              </>
+            )}
+          </SidebarContent>
+        </SheetContent>
+      </Sheet>
+
+      {dialogs}
+      <NewBoardDialog open={creating} onOpenChange={setCreating} />
+      <SearchDialog open={searching} onOpenChange={setSearching} />
+    </>
+  );
+}

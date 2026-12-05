@@ -1,4 +1,5 @@
 import { api } from './api';
+import { serverNow } from './server-clock';
 
 /** Speech at 32 kbps Opus: about 14 MB per hour. */
 const BITRATE = 32_000;
@@ -40,8 +41,10 @@ export class SessionRecorder {
     this.ctx = new AudioContext();
     this.dest = this.ctx.createMediaStreamDestination();
     this.setTracks(tracks);
-    const startedAt = Date.now();
-    const segment = Math.max(0, Math.floor((startedAt - this.sessionStartedAt) / 1000));
+    // The server's clock: the replay lines this up with strokes the servers timestamped.
+    const startedAt = serverNow();
+    // Tenths of a second into the session: in order, and different for every restart.
+    const segment = Math.max(0, Math.floor((startedAt - this.sessionStartedAt) / 100));
     const recorder = new MediaRecorder(this.dest.stream, {
       ...(mime && { mimeType: mime }),
       audioBitsPerSecond: BITRATE,
@@ -67,7 +70,7 @@ export class SessionRecorder {
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
       }
     }
-    if (++this.failed === 1) this.onError('Part of the session audio could not be saved.');
+    if (++this.failed === 1) this.onError('Part of the recording’s sound could not be saved.');
   }
 
   /** Keeps the mix in step with who's in the call. */

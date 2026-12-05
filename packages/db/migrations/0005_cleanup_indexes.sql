@@ -1,0 +1,2 @@
+CREATE INDEX "boards_archived_idx" ON "boards" USING btree ("archived_at") WHERE "boards"."archived_at" is not null;--> statement-breakpoint
+CREATE INDEX "sessions_live_idx" ON "sessions" USING btree ("id") WHERE "sessions"."ended_at" is null;

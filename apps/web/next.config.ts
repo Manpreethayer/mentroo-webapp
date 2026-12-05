@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { EMBED_FRAME_SRC } from './src/lib/embeds';
 
 const dev = process.env.NODE_ENV !== 'production';
 const origin = (url: string | undefined, fallback: string) => {
@@ -24,8 +25,10 @@ const csp = [
   "font-src 'self' data:",
   `media-src 'self' blob: ${storage}`,
   "worker-src 'self' blob:",
-  `connect-src 'self' ${api} ${collab} ${supabase} ${storage} ${turnstile}${dev ? ' ws:' : ''}`,
-  `frame-src ${turnstile}`,
+  // libraries.excalidraw.com: shape libraries people install from Excalidraw's Library panel.
+  `connect-src 'self' ${api} ${collab} ${supabase} ${storage} ${turnstile} https://libraries.excalidraw.com${dev ? ' ws:' : ''}`,
+  // Web embeds on boards (YouTube, Figma…): see src/lib/embeds.ts.
+  `frame-src ${turnstile} ${EMBED_FRAME_SRC.join(' ')}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

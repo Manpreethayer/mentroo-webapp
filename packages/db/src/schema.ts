@@ -60,7 +60,14 @@ export const boards = pgTable(
   },
   (t) => [
     index('boards_owner_idx').on(t.ownerId),
+    /** The dashboard: a host's saved boards, most recently used first (keyset pages). */
+    index('boards_dashboard_idx')
+      // Ascending: Postgres reads it backwards for `order by … desc, id desc`.
+      .on(t.ownerId, sql`coalesce(${t.lastSessionAt}, ${t.savedAt})`, t.id)
+      .where(sql`${t.savedAt} is not null and ${t.archivedAt} is null`),
     index('boards_expires_idx').on(t.expiresAt).where(sql`${t.expiresAt} is not null`),
+    /** Deleted boards: the owner's list of them, and finding the ones to erase. */
+    index('boards_archived_idx').on(t.archivedAt).where(sql`${t.archivedAt} is not null`),
   ],
 );
 
@@ -132,9 +139,12 @@ export const sessions = pgTable(
     startState: bytea('start_state'),
   },
   (t) => [
-    index('sessions_board_idx').on(t.boardId, t.startedAt),
+    /** A board's sessions, newest first, in keyset pages. */
+    index('sessions_board_idx').on(t.boardId, t.startedAt, t.id),
     /** At most one running session per board. */
     uniqueIndex('sessions_running_uq').on(t.boardId).where(sql`${t.endedAt} is null`),
+    /** Running sessions, to find the abandoned ones. */
+    index('sessions_live_idx').on(t.id).where(sql`${t.endedAt} is null`),
     index('sessions_ends_idx')
       .on(t.endsAt)
       .where(sql`${t.endedAt} is null and ${t.endsAt} is not null`),

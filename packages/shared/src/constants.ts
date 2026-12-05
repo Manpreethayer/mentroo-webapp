@@ -1,0 +1,28 @@
+/*
+ * Plain values, apart from the schemas: pages that only need a number shouldn't download zod.
+ */
+
+export const LIMITS = {
+  /** A session started by a guest (no account) ends after this. */
+  guestSessionMs: 60 * 60 * 1000,
+  /** A guest's board is deleted this long after it was made, unless they sign in. */
+  guestBoardTtlMs: 7 * 24 * 60 * 60 * 1000,
+  /** Free plan: saved boards per account. */
+  freeBoards: 3,
+  /** On a board at once. The host always gets in. */
+  peoplePerBoard: 100,
+  /** How long a deleted board can still be restored before it's erased for good. */
+  deletedBoardDays: 30,
+  displayName: 40,
+  boardTitle: 80,
+  imageBytes: 10 * 1024 * 1024,
+  audioChunkBytes: 4 * 1024 * 1024,
+} as const;
+
+/** The Yjs document layout every client and the server agree on. */
+export const DOC = {
+  /** Y.Map<elementId, ExcalidrawElement as JSON> */
+  elements: 'elements',
+  /** Y.Map<fileId, { mimeType, created }> — bytes are fetched from the API. */
+  files: 'files',
+} as const;

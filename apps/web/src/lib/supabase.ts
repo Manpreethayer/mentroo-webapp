@@ -26,6 +26,6 @@ export async function ensureGuestSession(captchaToken: string | null) {
   const { data: signed, error } = await supabase().auth.signInAnonymously({
     options: captchaToken ? { captchaToken } : {},
   });
-  if (error || !signed.session) throw new Error(error?.message ?? 'Could not start a session.');
+  if (error || !signed.session) throw new Error(error?.message ?? 'Could not open the board.');
   return signed.session;
 }

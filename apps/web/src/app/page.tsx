@@ -24,97 +24,90 @@ import {
   ReplayVisual,
 } from '@/components/landing/feature-visuals';
 import { HeroBoard } from '@/components/landing/hero-board';
+import { UsesMarquee } from '@/components/landing/uses-marquee';
 import { Logo } from '@/components/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { api } from '@/lib/api';
-import { ensureGuestSession, supabase } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
-
-const USES = [
-  'Tutoring',
-  'Coaching',
-  'Team brainstorms',
-  'Design reviews',
-  'Interviews',
-  'Study groups',
-  'Workshops',
-];
 
 const FEATURES = [
   {
     id: 'call',
-    eyebrow: 'Voice and video',
-    title: 'Talk where you draw',
-    body: 'The call lives on the board. No second app, no screen sharing, no “can you see my screen?”. Everyone hears everyone, and you see who’s speaking at a glance.',
+    eyebrow: 'The call',
+    title: 'Talk on the board',
+    body: 'Video and voice sit right next to the drawing, so nobody has to share a screen or switch tabs. You can see who’s talking, and mute anyone who forgot to.',
     points: [
-      'Open to groups: you see up to six cameras at once',
-      'Mute someone, or everyone, in one click',
+      'Up to six cameras on screen at once, the host’s first',
+      'Mute one person or everyone',
     ],
     visual: <CallVisual />,
   },
   {
     id: 'replay',
-    eyebrow: 'Replay',
-    title: 'Every session, saved and replayable',
-    body: 'Press record and Mentroo keeps the whole session: every stroke, in order, with the voices in sync. Missed something? Scrub back and watch it happen again.',
-    points: ['The board and the audio, together', 'Every session stays on the same board'],
+    eyebrow: 'Recording',
+    title: 'Watch it again later',
+    body: 'Press Record and Mentroo keeps everything as it happens. Later you can scrub through it and watch the board fill in while you hear what was said.',
+    points: ['Strokes and voices stay in sync', 'All of a board’s recordings in one list'],
     visual: <ReplayVisual />,
   },
   {
     id: 'present',
     eyebrow: 'Present',
-    title: 'Present without slides',
-    body: 'Draw frames, press Present, and everyone’s screen follows yours, slide by slide, sized to fit their screen. People can look around and jump back in with one click.',
-    points: ['Frames become slides', 'People who join late land on the current slide'],
+    title: 'Present from the board',
+    body: 'Draw a frame around each part, press Present, and everyone follows along one frame at a time, sized to their screen. Anyone can wander off and click Follow to catch up.',
+    points: ['Frames are your slides', 'Latecomers start on the current slide'],
     visual: <PresentVisual />,
   },
   {
     id: 'join',
-    eyebrow: 'No sign-up',
-    title: 'Anyone joins with a link',
-    body: 'Send a link. They type a name and they’re in, right in the browser. Nothing to install, no account to make. You choose who can draw.',
-    points: ['Reset the link any time', 'Turn drawing off to make it view-only'],
+    eyebrow: 'Joining',
+    title: 'Send a link, that’s it',
+    body: 'People open the link, type their name, and they’re on the board. No account, nothing to install. You decide whether they can draw or just watch.',
+    points: ['Reset the link whenever you like', 'Switch the board to view-only'],
     visual: <JoinVisual />,
   },
 ];
 
 const EXTRAS = [
-  { icon: Pointer, title: 'Laser pointer', body: 'Point at things; everyone sees the trail.' },
-  { icon: Eye, title: 'Follow anyone', body: 'Click a name and your view tracks theirs.' },
+  {
+    icon: Pointer,
+    title: 'Laser pointer',
+    body: 'Point at something and everyone sees the trail.',
+  },
+  { icon: Eye, title: 'Follow anyone', body: 'Click someone’s name to see what they see.' },
   {
     icon: MousePointerClick,
     title: 'Live cursors',
-    body: 'See who’s where and what they selected.',
+    body: 'See where everyone is and what they’ve selected.',
   },
-  { icon: PenLine, title: 'Pen and touch', body: 'Sketch with a stylus or a finger.' },
-  { icon: Lock, title: 'Private boards', body: 'Only people with your link get in.' },
-  { icon: ImageDown, title: 'Export', body: 'Save the board as an image to share.' },
+  { icon: PenLine, title: 'Pen and touch', body: 'Draw with a stylus or your finger.' },
+  { icon: Lock, title: 'Private boards', body: 'Only people with your link can get in.' },
+  { icon: ImageDown, title: 'Export', body: 'Save the board as a PNG or SVG.' },
 ];
 
 const STEPS = [
-  { n: '1', title: 'Start a board', body: 'One click. No account needed to try it.' },
-  { n: '2', title: 'Share the link', body: 'With one person or a whole group.' },
-  { n: '3', title: 'Talk, draw, present', body: 'Record it, and replay it any time.' },
+  { n: '1', title: 'Start a board', body: 'One click, no account.' },
+  { n: '2', title: 'Share the link', body: 'Send it to one person or a whole group.' },
+  { n: '3', title: 'Talk and draw', body: 'Record it if you want to watch it later.' },
 ];
 
 const FAQ = [
   {
     q: 'Do the people I invite need an account?',
-    a: 'No. They open your link and type their name. Only you need an account, and only to keep boards and watch replays. You can start a session without one.',
+    a: 'No. They open your link and type a name. You only need an account to keep boards and watch recordings, and you can start a board without one.',
   },
   {
     q: 'What happens to a board if I don’t sign up?',
-    a: 'Boards started without an account are kept for 7 days and sessions run for up to an hour. Sign in at any point and the board, with its replays, becomes yours.',
+    a: 'Boards started without an account are kept for 7 days, and a recording can run for up to an hour. Sign in at any point and the board, with its recordings, becomes yours.',
   },
   {
-    q: 'What does a replay include?',
-    a: 'Everything drawn during the session, in the order it happened, with the call’s audio in sync. Recording runs in the host’s browser while they’re in the call.',
+    q: 'What does a recording include?',
+    a: 'Everything drawn, in the order it happened, with the call audio in sync. The audio is recorded in the host’s browser while they’re on the call.',
   },
   {
     q: 'How many people can join?',
-    a: 'Boards and calls are open to groups. Everyone hears everyone; each person sees up to six cameras at a time, host first, so big groups stay smooth.',
+    a: 'You can invite a group. Everyone hears everyone, and each person sees up to six cameras at a time (the host’s first), which keeps the call light.',
   },
   {
     q: 'Do I need to install anything?',
@@ -133,19 +126,26 @@ export default function Landing() {
   const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
-    void supabase()
-      .auth.getSession()
+    // First-time visitors have no session to look up, so they never download the sign-in code
+    // until they start.
+    if (!Object.keys(localStorage).some((k) => /^sb-.*-auth-token$/.test(k))) return;
+    void import('@/lib/supabase')
+      .then(({ supabase }) => supabase().auth.getSession())
       .then(({ data }) => setSignedIn(Boolean(data.session && !data.session.user.is_anonymous)));
   }, []);
 
   async function start() {
     setStarting(true);
     try {
+      const [{ ensureGuestSession }, { api }] = await Promise.all([
+        import('@/lib/supabase'),
+        import('@/lib/api'),
+      ]);
       await ensureGuestSession(await getToken());
       const board = await api.quickBoard();
       router.push(`/b/${board.id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not start a session.');
+      toast.error(err instanceof Error ? err.message : 'Could not start a board.');
       setStarting(false);
     }
   }
@@ -158,7 +158,7 @@ export default function Landing() {
       disabled={starting}
     >
       {starting ? <Spinner /> : <PenLine />}
-      Start a session, free
+      Start a board, free
     </Button>
   );
 
@@ -202,23 +202,26 @@ export default function Landing() {
           />
           <div className="mx-auto max-w-6xl px-6 pt-14 pb-10 text-center sm:pt-20">
             <p className="mx-auto mb-6 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-muted-foreground text-sm shadow-xs">
-              <span className="size-2 rounded-full bg-success" /> Whiteboard, call and replay in one
+              <span className="size-2 rounded-full bg-brand" /> Whiteboard, call and recording in
+              one
             </p>
-            <h1 className="mx-auto max-w-4xl text-balance font-semibold text-4xl tracking-tight sm:text-6xl">
-              Think out loud,{' '}
-              <span className="relative whitespace-nowrap text-primary">
-                together
+            <h1 className="mx-auto max-w-4xl text-balance font-heading font-medium text-4xl tracking-tight sm:text-6xl">
+              The whiteboard with the{' '}
+              {/* Light: a lime highlighter stroke behind ink words. Dark: the words in lime (ink there
+                  would vanish above the stroke). */}
+              <span className="relative isolate whitespace-nowrap px-1 text-brand-fill-foreground dark:px-0 dark:text-brand">
+                call built in
                 <svg
                   aria-hidden
-                  viewBox="0 0 300 12"
+                  viewBox="0 0 300 40"
                   preserveAspectRatio="none"
-                  className="-bottom-2 absolute left-0 h-3 w-full text-highlight"
+                  className="-z-10 absolute inset-x-0 bottom-[0.06em] h-[0.62em] w-full text-brand-fill dark:hidden"
                 >
                   <path
-                    d="M2 9c60-6 160-8 296-4"
+                    d="M6 24c70-7 200-9 288-3"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="5"
+                    strokeWidth="30"
                     strokeLinecap="round"
                   />
                 </svg>
@@ -226,8 +229,8 @@ export default function Landing() {
               .
             </h1>
             <p className="mx-auto mt-8 max-w-2xl text-balance text-lg text-muted-foreground">
-              A live whiteboard with the call built in. Sketch, talk and present with one person or
-              a whole group, and replay any session later, strokes and voices in sync.
+              Draw and talk with one person or a whole group. Record it and watch it back later, the
+              board filling in as you hear what was said.
             </p>
             <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
               {startButton()}
@@ -240,7 +243,7 @@ export default function Landing() {
               )}
             </div>
             <p className="mt-4 text-muted-foreground text-sm">
-              No sign-up to try it. The people you invite never need an account.
+              Free to try. No sign-up, and the people you invite never need an account.
             </p>
             {widget}
           </div>
@@ -250,17 +253,11 @@ export default function Landing() {
         </section>
 
         {/* Who it's for */}
-        <section className="border-y bg-card/50">
-          <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-6 py-8 md:flex-row md:justify-between">
-            <p className="shrink-0 font-medium text-muted-foreground text-sm">Made for</p>
-            <ul className="flex flex-wrap justify-center gap-2">
-              {USES.map((u) => (
-                <li key={u} className="rounded-full border bg-background px-3 py-1 text-sm">
-                  {u}
-                </li>
-              ))}
-            </ul>
-          </div>
+        <section className="border-y bg-card/50 py-12">
+          <p className="mb-8 text-center font-medium text-muted-foreground text-sm">
+            Made for anyone who explains things out loud
+          </p>
+          <UsesMarquee />
         </section>
 
         {/* Features */}
@@ -268,15 +265,15 @@ export default function Landing() {
           {FEATURES.map((f, i) => (
             <div key={f.id} className="grid items-center gap-10 md:grid-cols-2 md:gap-16">
               <div className={cn(i % 2 === 1 && 'md:order-2')}>
-                <p className="font-medium text-primary text-sm">{f.eyebrow}</p>
-                <h2 className="mt-2 text-balance font-semibold text-3xl tracking-tight sm:text-4xl">
+                <p className="font-medium text-brand text-sm">{f.eyebrow}</p>
+                <h2 className="mt-2 text-balance font-heading font-medium text-3xl tracking-tight sm:text-4xl">
                   {f.title}
                 </h2>
                 <p className="mt-4 text-lg text-muted-foreground">{f.body}</p>
                 <ul className="mt-6 space-y-2">
                   {f.points.map((p) => (
                     <li key={p} className="flex items-start gap-2">
-                      <Check className="mt-0.5 size-5 shrink-0 text-success" />
+                      <Check className="mt-0.5 size-5 shrink-0 text-brand" />
                       <span>{p}</span>
                     </li>
                   ))}
@@ -290,8 +287,8 @@ export default function Landing() {
         {/* Extras */}
         <section className="border-y bg-card/50">
           <div className="mx-auto max-w-6xl px-6 py-20">
-            <h2 className="text-center font-semibold text-3xl tracking-tight">
-              And the details that make it feel live
+            <h2 className="text-center font-heading font-medium text-3xl tracking-tight">
+              Little things that help
             </h2>
             <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {EXTRAS.map(({ icon: Icon, title, body }) => (
@@ -311,8 +308,8 @@ export default function Landing() {
 
         {/* How it works */}
         <section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-6 py-24">
-          <h2 className="text-center font-semibold text-3xl tracking-tight sm:text-4xl">
-            Up and running in a minute
+          <h2 className="text-center font-heading font-medium text-3xl tracking-tight sm:text-4xl">
+            How it works
           </h2>
           <ol className="mt-14 grid gap-8 md:grid-cols-3">
             {STEPS.map((s) => (
@@ -330,7 +327,7 @@ export default function Landing() {
         {/* FAQ */}
         <section id="faq" className="border-t bg-card/50">
           <div className="mx-auto max-w-3xl scroll-mt-20 px-6 py-24">
-            <h2 className="text-center font-semibold text-3xl tracking-tight sm:text-4xl">
+            <h2 className="text-center font-heading font-medium text-3xl tracking-tight sm:text-4xl">
               Questions
             </h2>
             <div className="mt-10 divide-y rounded-xl border bg-background">
@@ -351,11 +348,11 @@ export default function Landing() {
               className="absolute inset-0 opacity-20 [background-image:radial-gradient(currentColor_1.2px,transparent_1.2px)] [background-size:20px_20px]"
             />
             <div className="relative">
-              <h2 className="text-balance font-semibold text-3xl tracking-tight sm:text-4xl">
-                Your next session starts with a blank board
+              <h2 className="text-balance font-heading font-medium text-3xl tracking-tight sm:text-4xl">
+                Start a board in one click
               </h2>
               <p className="mx-auto mt-4 max-w-xl text-primary-foreground/80">
-                Free to try, no sign-up. Share the link and start talking.
+                It’s free and there’s nothing to sign up for. Send the link and start talking.
               </p>
               <div className="mt-8 flex justify-center">
                 {startButton('bg-background text-foreground hover:bg-background/90')}

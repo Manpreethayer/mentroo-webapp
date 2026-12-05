@@ -1,0 +1,578 @@
+'use client';
+
+import type { BoardScope, BoardSummary } from '@mentroo/shared';
+import { LIMITS } from '@mentroo/shared/constants';
+import {
+  Check,
+  Copy,
+  LayoutGrid,
+  List,
+  LogOut,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { LoadMore } from '@/components/load-more';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { api } from '@/lib/api';
+import { usePages } from '@/lib/use-pages';
+import { cn } from '@/lib/utils';
+import { useAccount, useNewBoard } from './app-shell';
+import { boardsChanged, useBoardsChanged } from './sidebar';
+
+const COPY: Record<
+  BoardScope,
+  { title: string; blurb: string; empty: string; emptyBlurb: string }
+> = {
+  owned: {
+    title: 'Your boards',
+    blurb: 'One board for each person, group or project. Come back to it any time.',
+    empty: 'Create your first board',
+    emptyBlurb:
+      'Name it after a person, group or project, then send the link. Invite one person or a whole group. Nobody needs an account.',
+  },
+  shared: {
+    title: 'Shared with me',
+    blurb: 'Boards other people invited you to.',
+    empty: 'Nothing shared with you yet',
+    emptyBlurb: 'When someone sends you a Mentroo link and you open it, the board shows up here.',
+  },
+  deleted: {
+    title: 'Deleted',
+    blurb: `Nobody can open these. Restore one to bring it back for everyone; after ${LIMITS.deletedBoardDays} days it’s erased for good.`,
+    empty: 'Nothing deleted',
+    emptyBlurb: 'Boards you delete come here, so you can bring them back.',
+  },
+};
+
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+/** "today", "yesterday", "3 days ago", then a date. */
+export function when(iso: string | null) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  const days = Math.round((startOfDay(d) - startOfDay(new Date())) / 86_400_000);
+  if (days > -7) return rtf.format(days, 'day');
+  return d.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  });
+}
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+type View = 'list' | 'grid';
+const VIEW_KEY = 'mentroo:boards-view';
+
+/** One of the dashboard's board lists, as rows (default) or cards, a page at a time. */
+export function BoardList({ scope }: { scope: BoardScope }) {
+  const newBoard = useNewBoard();
+  const [view, setView] = useState<View>('list');
+  useEffect(() => {
+    if (localStorage.getItem(VIEW_KEY) === 'grid') setView('grid');
+  }, []);
+  const changeView = (v: View) => {
+    setView(v);
+    localStorage.setItem(VIEW_KEY, v);
+  };
+
+  const fetchPage = useCallback((cursor?: string) => api.boards({ scope, cursor }), [scope]);
+  const list = usePages<BoardSummary>(fetchPage);
+  const { reload, setItems } = list;
+  useBoardsChanged(useCallback(() => void reload(), [reload]));
+
+  useEffect(() => {
+    if (list.error) toast.error(list.error);
+  }, [list.error]);
+
+  const drop = (id: string) => setItems((all) => all?.filter((b) => b.id !== id) ?? null);
+  const replace = (next: BoardSummary) =>
+    setItems((all) => all?.map((b) => (b.id === next.id ? next : b)) ?? null);
+
+  const copy = COPY[scope];
+  const boards = list.items;
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-8 sm:py-10">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-heading font-medium text-3xl tracking-tight">{copy.title}</h1>
+          <p className="mt-1 text-muted-foreground">{copy.blurb}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <fieldset className="flex rounded-lg border bg-card p-0.5 shadow-xs">
+            <legend className="sr-only">View</legend>
+            {(
+              [
+                ['list', List, 'List'],
+                ['grid', LayoutGrid, 'Cards'],
+              ] as const
+            ).map(([v, Icon, label]) => (
+              <button
+                key={v}
+                type="button"
+                aria-label={label}
+                aria-pressed={view === v}
+                onClick={() => changeView(v)}
+                className={cn(
+                  'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors [&_svg]:size-4',
+                  view === v ? 'bg-secondary text-secondary-foreground' : 'hover:text-foreground',
+                )}
+              >
+                <Icon />
+              </button>
+            ))}
+          </fieldset>
+          {scope === 'owned' && (
+            <Button onClick={newBoard}>
+              <Plus /> New board
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {boards === null ? (
+        <div className="grid gap-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-14 rounded-lg" />
+          ))}
+        </div>
+      ) : boards.length === 0 ? (
+        <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
+          <h2 className="font-medium">{copy.empty}</h2>
+          <p className="mt-1 max-w-md text-muted-foreground text-sm">{copy.emptyBlurb}</p>
+          {scope === 'owned' && (
+            <Button className="mt-5" onClick={newBoard}>
+              <Plus /> New board
+            </Button>
+          )}
+        </div>
+      ) : view === 'list' ? (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="hidden grid-cols-[minmax(0,1fr)_4.5rem_5rem_7rem_8.5rem] gap-4 border-b px-4 py-2 text-muted-foreground text-xs md:grid">
+            <span>Name</span>
+            <span>People</span>
+            <span>Recordings</span>
+            <span>{scope === 'deleted' ? 'Deleted' : 'Last recorded'}</span>
+            <span />
+          </div>
+          <ul>
+            {boards.map((b) => (
+              <BoardRow
+                key={b.id}
+                board={b}
+                scope={scope}
+                onGone={() => drop(b.id)}
+                onChanged={replace}
+              />
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {boards.map((b) => (
+            <BoardTile
+              key={b.id}
+              board={b}
+              scope={scope}
+              onGone={() => drop(b.id)}
+              onChanged={replace}
+            />
+          ))}
+        </ul>
+      )}
+      <LoadMore
+        hasMore={list.hasMore}
+        loading={list.loadingMore}
+        onLoad={() => void list.loadMore()}
+        label="Show more boards"
+      />
+    </div>
+  );
+}
+
+interface ItemProps {
+  board: BoardSummary;
+  scope: BoardScope;
+  /** It left this list (deleted, or restored). */
+  onGone: () => void;
+  onChanged: (board: BoardSummary) => void;
+}
+
+function Initial({ title }: { title: string }) {
+  return (
+    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary font-medium text-secondary-foreground text-sm">
+      {title.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+const recordingsText = (n: number) =>
+  n === 0 ? 'No recordings' : n === 1 ? '1 recording' : `${n} recordings`;
+
+function BoardRow(props: ItemProps) {
+  const { board, scope } = props;
+  const actions = useBoardActions(props);
+  const date = scope === 'deleted' ? when(board.deletedAt) : when(board.lastSessionAt);
+  const open = scope !== 'deleted';
+  return (
+    <li className="group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b px-4 py-3 last:border-b-0 hover:bg-accent/40 md:grid-cols-[minmax(0,1fr)_4.5rem_5rem_7rem_8.5rem]">
+      <div className="flex min-w-0 items-center gap-3">
+        <Initial title={board.title} />
+        <div className="min-w-0">
+          {open ? (
+            <Link
+              href={`/b/${board.id}`}
+              className="block truncate font-medium after:absolute after:inset-0"
+            >
+              {board.title}
+            </Link>
+          ) : (
+            <span className="block truncate font-medium">{board.title}</span>
+          )}
+          <span className="block truncate text-muted-foreground text-xs md:hidden">
+            {[board.ownerName, recordingsText(board.sessionCount), date]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          {board.ownerName && (
+            <span className="hidden truncate text-muted-foreground text-xs md:block">
+              {board.ownerName}’s board
+            </span>
+          )}
+        </div>
+      </div>
+      <span className="hidden items-center gap-1.5 text-muted-foreground text-sm md:flex">
+        <Users className="size-3.5" /> {board.memberCount}
+      </span>
+      <span className="hidden text-muted-foreground text-sm md:block">{board.sessionCount}</span>
+      <span className="hidden text-muted-foreground text-sm md:block">{date ?? '—'}</span>
+      <div className="relative z-10 flex items-center justify-end gap-1">{actions.controls}</div>
+      {actions.dialogs}
+    </li>
+  );
+}
+
+function BoardTile(props: ItemProps) {
+  const { board, scope } = props;
+  const actions = useBoardActions(props);
+  const date = scope === 'deleted' ? when(board.deletedAt) : when(board.lastSessionAt);
+  return (
+    <li className="group relative flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs transition-shadow hover:shadow-md">
+      <div className="flex items-start gap-3">
+        <Initial title={board.title} />
+        <div className="min-w-0 flex-1">
+          {scope !== 'deleted' ? (
+            <Link
+              href={`/b/${board.id}`}
+              className="block truncate font-medium after:absolute after:inset-0"
+            >
+              {board.title}
+            </Link>
+          ) : (
+            <span className="block truncate font-medium">{board.title}</span>
+          )}
+          <span className="block truncate text-muted-foreground text-xs">
+            {board.ownerName ? `${board.ownerName}’s board` : recordingsText(board.sessionCount)}
+          </span>
+        </div>
+        <div className="relative z-10 flex items-center gap-1">{actions.controls}</div>
+      </div>
+      <div className="mt-auto flex items-center gap-3 text-muted-foreground text-xs">
+        <span className="flex items-center gap-1">
+          <Users className="size-3.5" /> {board.memberCount}
+        </span>
+        {date && <span>{scope === 'deleted' ? `Deleted ${date}` : `Last recorded ${date}`}</span>}
+      </div>
+      {actions.dialogs}
+    </li>
+  );
+}
+
+/** What you can do with a board in a list: per scope, plus the rename and delete dialogs. */
+function useBoardActions({ board, scope, onGone, onChanged }: ItemProps) {
+  const router = useRouter();
+  const me = useAccount();
+  const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState(board.title);
+  const [busy, setBusy] = useState(false);
+
+  async function copyLink() {
+    try {
+      const full = await api.board(board.id);
+      if (!full.inviteUrl) return;
+      try {
+        await navigator.clipboard.writeText(full.inviteUrl);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+        toast.success('Invite link copied');
+      } catch {
+        toast.message(`Share this link for “${board.title}”`, {
+          description: full.inviteUrl,
+          duration: 20_000,
+        });
+      }
+    } catch {
+      toast.error('Could not get the link.');
+    }
+  }
+
+  async function rename(e: React.FormEvent) {
+    e.preventDefault();
+    const next = title.trim();
+    if (!next || next === board.title) return setRenaming(false);
+    setBusy(true);
+    try {
+      await api.renameBoard(board.id, next);
+      onChanged({ ...board, title: next });
+      boardsChanged();
+      setRenaming(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not rename the board.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    try {
+      await api.archiveBoard(board.id);
+      onGone();
+      boardsChanged();
+      toast.success(`Deleted “${board.title}”`, {
+        duration: 10_000,
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            void api
+              .restoreBoard(board.id)
+              .then(boardsChanged, () => toast.error('Could not bring the board back.')),
+        },
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete the board.');
+    }
+  }
+
+  /** Leave a shared board, or erase a deleted one. */
+  async function letGo(request: () => Promise<unknown>, done: string) {
+    try {
+      await request();
+      onGone();
+      boardsChanged();
+      toast.success(done);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+    }
+  }
+
+  async function restore() {
+    setBusy(true);
+    try {
+      await api.restoreBoard(board.id);
+      onGone();
+      boardsChanged();
+      toast.success(`Restored “${board.title}”`, {
+        action: { label: 'Open', onClick: () => router.push(`/b/${board.id}`) },
+      });
+    } catch {
+      toast.error('Could not restore the board.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (scope === 'shared')
+    return {
+      controls: (
+        <Button variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+          <LogOut /> Leave
+        </Button>
+      ),
+      dialogs: (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={`Leave “${board.title}”?`}
+          message="You won’t see it or its recordings any more. To come back, ask for a new invite link."
+          action="Leave"
+          onConfirm={() =>
+            letGo(() => api.removeMember(board.id, me.id), `You left “${board.title}”`)
+          }
+        />
+      ),
+    };
+  if (scope === 'deleted')
+    return {
+      controls: (
+        <>
+          <Button variant="outline" size="sm" onClick={restore} disabled={busy}>
+            {busy ? <Spinner /> : <RotateCcw />} Restore
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Erase ${board.title} for good`}
+            title="Erase for good"
+            onClick={() => setConfirming(true)}
+          >
+            <Trash2 />
+          </Button>
+        </>
+      ),
+      dialogs: (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={`Erase “${board.title}” for good?`}
+          message="The board and its recordings are erased now. This can’t be undone."
+          action="Erase"
+          onConfirm={() => letGo(() => api.eraseBoard(board.id), `Erased “${board.title}”`)}
+        />
+      ),
+    };
+
+  return {
+    controls: (
+      <>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Copy invite link for ${board.title}`}
+          onClick={copyLink}
+          className="opacity-100 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
+        >
+          {copied ? <Check className="text-brand" /> : <Copy />}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={`More for ${board.title}`}>
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={copyLink}>
+              <Copy /> Copy invite link
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                setTitle(board.title);
+                setRenaming(true);
+              }}
+            >
+              <Pencil /> Rename
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}>
+              <Trash2 /> Delete board
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
+    ),
+    dialogs: (
+      <>
+        <Dialog open={renaming} onOpenChange={setRenaming}>
+          <DialogContent className="sm:max-w-sm">
+            <form onSubmit={rename} className="grid gap-4">
+              <DialogHeader>
+                <DialogTitle>Rename board</DialogTitle>
+              </DialogHeader>
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={80}
+                aria-label="Board name"
+                autoFocus
+              />
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setRenaming(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy || !title.trim()}>
+                  {busy && <Spinner />} Save
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={`Delete “${board.title}”?`}
+          message="It leaves your boards, and anyone you invited loses access to it and its recordings. You can restore it from Deleted."
+          action="Delete"
+          onConfirm={remove}
+        />
+      </>
+    ),
+  };
+}
+
+function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  message,
+  action,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  message: string;
+  action: string;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{message}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            {action}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

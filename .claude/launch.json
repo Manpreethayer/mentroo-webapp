@@ -9,6 +9,24 @@
         "source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null && pnpm --filter @mentroo/web dev"
       ],
       "port": 3100
+    },
+    {
+      "name": "api",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null && pnpm --filter @mentroo/api dev"
+      ],
+      "port": 4100
+    },
+    {
+      "name": "collab",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null && pnpm --filter @mentroo/collab dev"
+      ],
+      "port": 4101
     }
   ]
 }

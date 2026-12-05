@@ -3,7 +3,8 @@
 import type { Session } from '@mentroo/shared';
 import { Mic, PlayCircle } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
+import { LoadMore } from '@/components/load-more';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
+import { usePages } from '@/lib/use-pages';
 import { cn } from '@/lib/utils';
 
 const length = (ms: number | null) => {
@@ -26,24 +28,27 @@ const length = (ms: number | null) => {
 export function SessionsPanel({
   boardId,
   isGuestOwner,
+  canRecord,
   onClose,
 }: {
   boardId: string;
   isGuestOwner: boolean;
+  canRecord: boolean;
   onClose: () => void;
 }) {
-  const [sessions, setSessions] = useState<Session[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.sessions(boardId).then(setSessions, (e: Error) => setError(e.message));
-  }, [boardId]);
+  const fetchPage = useCallback((cursor?: string) => api.sessions(boardId, cursor), [boardId]);
+  const list = usePages<Session>(fetchPage);
+  const sessions = list.items;
+  const error = list.error;
 
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="left" className="w-full sm:max-w-sm">
+      <SheetContent side="left" className="w-full bg-card sm:max-w-sm">
         <SheetHeader>
-          <SheetTitle>Sessions</SheetTitle>
-          <SheetDescription>Replay any session: the board and the audio together.</SheetDescription>
+          <SheetTitle>Recordings</SheetTitle>
+          <SheetDescription>
+            Watch the board being drawn, with the sound of the call.
+          </SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-3 overflow-y-auto px-4 pb-4">
           {isGuestOwner && (
@@ -52,11 +57,11 @@ export function SessionsPanel({
                 <span>
                   <Link
                     href={`/login?next=${encodeURIComponent(`/b/${boardId}`)}`}
-                    className="font-medium text-primary underline underline-offset-4"
+                    className="font-medium text-brand underline underline-offset-4"
                   >
                     Sign in
                   </Link>{' '}
-                  to watch your replays.
+                  to watch your recordings.
                 </span>
               </AlertDescription>
             </Alert>
@@ -71,8 +76,9 @@ export function SessionsPanel({
           )}
           {sessions?.length === 0 && (
             <p className="text-muted-foreground text-sm">
-              No sessions yet. Press <b className="text-foreground">Start session</b> and everything
-              on the board, plus the call’s audio, is recorded for replay.
+              Nothing recorded yet. {canRecord ? 'Press' : 'The host can press'}{' '}
+              <b className="text-foreground">Record</b> at the top of the board to keep the drawing
+              and the call’s sound.
             </p>
           )}
           <ul className="space-y-1">
@@ -86,7 +92,7 @@ export function SessionsPanel({
                     l.endedAt ? 'hover:bg-accent' : 'pointer-events-none opacity-60',
                   )}
                 >
-                  <PlayCircle className="size-7 shrink-0 text-primary" />
+                  <PlayCircle className="size-7 shrink-0 text-brand" />
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">
                       {new Date(l.startedAt).toLocaleDateString(undefined, {
@@ -111,6 +117,12 @@ export function SessionsPanel({
               </li>
             ))}
           </ul>
+          <LoadMore
+            hasMore={list.hasMore}
+            loading={list.loadingMore}
+            onLoad={() => void list.loadMore()}
+            label="Older recordings"
+          />
         </div>
       </SheetContent>
     </Sheet>

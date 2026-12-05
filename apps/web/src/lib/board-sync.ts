@@ -6,8 +6,9 @@ import type {
   BinaryFiles,
   ExcalidrawImperativeAPI,
 } from '@excalidraw/excalidraw/types';
-import { DOC } from '@mentroo/shared';
+import { DOC } from '@mentroo/shared/constants';
 import type * as Y from 'yjs';
+import { batched, FRAME_MS } from './batch';
 
 export type FileMeta = { mimeType: string; created: number };
 
@@ -18,6 +19,29 @@ export interface FileStore {
 
 /** Marks our own transactions so we don't echo them back into the canvas. */
 const LOCAL = Symbol('local');
+
+type Versioned = Pick<OrderedExcalidrawElement, 'version' | 'versionNonce'>;
+
+/**
+ * Which of two edits to one shape wins. The same rule as Excalidraw's, ties included: two people
+ * can each make "version 6" at once, and unless everyone breaks that tie the same way their
+ * boards stay different.
+ */
+export const isNewer = (a: Versioned, b: Versioned) =>
+  a.version > b.version || (a.version === b.version && a.versionNonce < b.versionNonce);
+
+const stamp = (el: Versioned) => `${el.version}:${el.versionNonce}`;
+
+/**
+ * How long to wait before sending again, given what was just sent. Each change sends the whole
+ * shape, so a long stroke or a big drag would otherwise send megabytes a second: this holds it
+ * to roughly 100 KB a second, and ordinary drawing stays at 20 updates a second.
+ */
+export function nextSendDelay(sent: readonly OrderedExcalidrawElement[]) {
+  let bytes = 0;
+  for (const el of sent) bytes += 500 + ('points' in el ? el.points.length * 20 : 0);
+  return Math.min(500, Math.max(50, bytes / 100));
+}
 
 /**
  * Two-way sync between an Excalidraw canvas and a Yjs document.
@@ -32,10 +56,14 @@ export class BoardSync {
   readonly elements: Y.Map<OrderedExcalidrawElement>;
   readonly files: Y.Map<FileMeta>;
   /** The version of each element we last saw in the doc (either direction). */
-  private synced = new Map<string, number>();
+  private synced = new Map<string, string>();
   private sceneVersion = -1;
   private pending: ReturnType<typeof setTimeout> | null = null;
   private latest: readonly OrderedExcalidrawElement[] = [];
+  private sendDelay = 50;
+  /** Shapes others changed, waiting to go on the canvas together. */
+  private arrived = new Set<string>();
+  private showArrived = batched(() => this.applyArrived(), FRAME_MS);
   private loadingFiles = new Set<string>();
   private uploadedFiles = new Set<string>();
   private disposers: (() => void)[] = [];
@@ -51,12 +79,8 @@ export class BoardSync {
 
     const onElements = (event: Y.YMapEvent<OrderedExcalidrawElement>, tx: Y.Transaction) => {
       if (tx.origin === LOCAL) return;
-      const remote: OrderedExcalidrawElement[] = [];
-      for (const key of event.keysChanged) {
-        const el = this.elements.get(key);
-        if (el) remote.push(el);
-      }
-      this.applyRemote(remote);
+      for (const key of event.keysChanged) this.arrived.add(key);
+      this.showArrived();
     };
     this.elements.observe(onElements);
     this.disposers.push(() => this.elements.unobserve(onElements));
@@ -79,7 +103,18 @@ export class BoardSync {
     if (all.some((e) => !e.isDeleted)) this.api.scrollToContent();
   }
 
-  /** Excalidraw's onChange. Cheap when nothing changed; writes at most every 50 ms. */
+  /** Once a frame, however many people are drawing: matching up the whole board isn't free. */
+  private applyArrived() {
+    const remote: OrderedExcalidrawElement[] = [];
+    for (const id of this.arrived) {
+      const el = this.elements.get(id);
+      if (el) remote.push(el);
+    }
+    this.arrived.clear();
+    this.applyRemote(remote);
+  }
+
+  /** Excalidraw's onChange. Cheap when nothing changed; see `nextSendDelay` for how often it sends. */
   onLocalChange(elements: readonly OrderedExcalidrawElement[], files: BinaryFiles) {
     const version = getSceneVersion(elements);
     if (version !== this.sceneVersion) {
@@ -88,7 +123,7 @@ export class BoardSync {
       this.pending ??= setTimeout(() => {
         this.pending = null;
         this.pushLocal(this.latest);
-      }, 50);
+      }, this.sendDelay);
     }
     for (const file of Object.values(files)) {
       if (!this.uploadedFiles.has(file.id)) void this.uploadFile(file);
@@ -105,22 +140,23 @@ export class BoardSync {
   }
 
   private pushLocal(elements: readonly OrderedExcalidrawElement[]) {
-    const changed = elements.filter((el) => this.synced.get(el.id) !== el.version);
+    const changed = elements.filter((el) => this.synced.get(el.id) !== stamp(el));
+    this.sendDelay = nextSendDelay(changed);
     if (!changed.length) return;
     this.doc.transact(() => {
       for (const el of changed) {
         const current = this.elements.get(el.id);
         // Never overwrite a newer version that arrived meanwhile.
-        if (current && current.version > el.version) continue;
+        if (current && isNewer(current, el)) continue;
         this.elements.set(el.id, el);
-        this.synced.set(el.id, el.version);
+        this.synced.set(el.id, stamp(el));
       }
     }, LOCAL);
   }
 
   private applyRemote(remote: OrderedExcalidrawElement[]) {
     if (!remote.length) return;
-    for (const el of remote) this.synced.set(el.id, el.version);
+    for (const el of remote) this.synced.set(el.id, stamp(el));
     const merged = reconcileElements(
       this.api.getSceneElementsIncludingDeleted(),
       remote as RemoteExcalidrawElement[],
@@ -177,6 +213,7 @@ export class BoardSync {
 
   dispose() {
     this.flush();
+    this.showArrived.cancel();
     for (const d of this.disposers) d();
   }
 }

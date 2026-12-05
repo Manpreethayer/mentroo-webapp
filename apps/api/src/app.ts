@@ -32,6 +32,8 @@ export interface AppDeps {
   invites: Invites;
   storage: Storage;
   turn: TurnIssuer;
+  /** Removes a user from Supabase Auth, so they can't sign in again. */
+  deleteSignIn: (userId: string) => Promise<void>;
   /** Null when the SFU isn't configured: boards work, calls don't. */
   media: BoardMedia | null;
 }
@@ -80,13 +82,22 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
       ...(config.NODE_ENV === 'development' ? [/^http:\/\/127\.0\.0\.1:\d+$/] : []),
     ],
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+    exposedHeaders: ['x-server-time'],
     maxAge: 600,
+  });
+  // The server's clock, so browsers can line things up with it (recording offsets, timers)
+  // even when their own clock is minutes off.
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('x-server-time', String(Date.now()));
   });
   await app.register(rateLimit, {
     max: 300,
     timeWindow: '1 minute',
     redis: deps.redis,
-    keyGenerator: (req) => req.ip,
+    // Per person, not per address: a whole class or office can share one. It runs after sign-in
+    // is checked, so the id can't be made up.
+    hook: 'preHandler',
+    keyGenerator: (req) => req.user?.id ?? req.ip,
   });
   await app.register(authPlugin, { verifyToken: deps.verifyToken });
 

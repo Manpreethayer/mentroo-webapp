@@ -47,7 +47,7 @@ export function CallVisual() {
               key={p.name}
               className={cn(
                 'relative flex aspect-video items-center justify-center rounded-xl bg-zinc-800 shadow-md',
-                p.talking && 'talking ring-2 ring-success',
+                p.talking && 'talking ring-2 ring-brand',
               )}
             >
               <span
@@ -93,7 +93,7 @@ export function ReplayVisual() {
     <Stage>
       <div className="w-full max-w-sm overflow-hidden rounded-xl border bg-card shadow-lg">
         <div className="flex items-center justify-between border-b px-3 py-2 text-xs">
-          <span className="font-medium">Session replay</span>
+          <span className="font-medium">Recording</span>
           <span className="text-muted-foreground">Tue, 14:00</span>
         </div>
         <svg
@@ -139,7 +139,7 @@ export function ReplayVisual() {
               <span
                 // biome-ignore lint/suspicious/noArrayIndexKey: a fixed waveform
                 key={i}
-                className={cn('wave w-1.5 rounded-full', i < 13 ? 'bg-primary' : 'bg-border')}
+                className={cn('wave w-1.5 rounded-full', i < 13 ? 'bg-brand' : 'bg-border')}
                 style={{ height: `${h + 4}px`, ...d((i % 6) * 0.15) }}
               />
             ))}
@@ -149,8 +149,8 @@ export function ReplayVisual() {
               <Play className="size-3.5 fill-current" />
             </span>
             <span className="relative h-1.5 flex-1 rounded-full bg-border">
-              <span className="absolute inset-y-0 left-0 w-[54%] rounded-full bg-primary" />
-              <span className="-translate-y-1/2 absolute top-1/2 left-[54%] size-3 rounded-full border-2 border-primary bg-card" />
+              <span className="absolute inset-y-0 left-0 w-[54%] rounded-full bg-brand" />
+              <span className="-translate-y-1/2 absolute top-1/2 left-[54%] size-3 rounded-full border-2 border-brand bg-card" />
             </span>
             <span className="text-muted-foreground">26:11 / 48:30</span>
           </div>
@@ -171,7 +171,7 @@ export function PresentVisual() {
               key={t}
               className={cn(
                 'flex aspect-video items-center justify-center rounded-lg border bg-card text-sm shadow-sm',
-                i === 1 && 'ring-2 ring-primary',
+                i === 1 && 'ring-2 ring-brand',
               )}
             >
               <span className="font-hand">{t}</span>
@@ -191,7 +191,7 @@ export function PresentVisual() {
           </span>
         </div>
         <p className="flex items-center justify-center gap-1.5 text-muted-foreground text-xs">
-          <Presentation className="size-3.5 text-primary" /> 12 people are following your view
+          <Presentation className="size-3.5 text-brand" /> 12 people are following your view
         </p>
       </div>
     </Stage>
@@ -204,7 +204,7 @@ export function JoinVisual() {
     <Stage>
       <div className="w-full max-w-xs space-y-3">
         <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-2 text-xs shadow-sm">
-          <Link2 className="size-3.5 shrink-0 text-primary" />
+          <Link2 className="size-3.5 shrink-0 text-brand" />
           <span className="truncate text-muted-foreground">Invite link · /b/7f3a9c…</span>
           <span className="ml-auto shrink-0 rounded-full bg-secondary px-2 py-0.5 font-medium text-secondary-foreground">
             Copied

@@ -6,73 +6,85 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Mentroo colors: ink on paper.
- * - Primary "Ink": a deep, slightly violet indigo. Calm and trustworthy, readable as a pen colour.
- * - Background "Paper": warm off-white in light mode; deep ink-navy in dark mode.
- * - Highlight "Marigold": warm accent for live things (recording, the lesson timer, emphasis).
- * Neutrals are tinted towards the primary hue so greys never look dead next to it.
- * Every pair (x / x-foreground) meets WCAG AA for normal text.
+ * Mentroo colours: ink on paper, with lime.
+ * - Ink: a cool near-black for text and main buttons (dark mode flips it to paper). People's
+ *   drawings are the colourful part of the screen; the app stays out of their way.
+ * - Lime, two ways. `brand-fill` is the bright lime itself, always with ink on it (the logo,
+ *   Join call, highlighter marks): lime text on paper would be unreadable. `brand` is lime you
+ *   can read on the page: a deeper lime in light mode, the bright one in dark (Saved, the
+ *   selected tool, focus rings, links, Excalidraw's selection).
+ * - Highlight "Marigold": small warm touches (host, connecting).
+ * - Red is for recording and destructive actions only.
+ * Every pair (x / x-foreground) meets WCAG AA.
  */
 :root {
   --radius: 0.75rem;
 
   --background: oklch(0.987 0.004 85);
-  --foreground: oklch(0.22 0.03 275);
+  --foreground: oklch(0.21 0.012 260);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.03 275);
+  --card-foreground: oklch(0.21 0.012 260);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.03 275);
+  --popover-foreground: oklch(0.21 0.012 260);
 
-  --primary: oklch(0.5 0.2 276);
-  --primary-foreground: oklch(0.985 0.01 276);
-  --secondary: oklch(0.955 0.022 276);
-  --secondary-foreground: oklch(0.36 0.13 276);
-  --muted: oklch(0.962 0.006 85);
-  --muted-foreground: oklch(0.5 0.022 275);
-  --accent: oklch(0.955 0.022 276);
-  --accent-foreground: oklch(0.36 0.13 276);
+  --primary: oklch(0.21 0.012 260);
+  --primary-foreground: oklch(0.987 0.004 85);
+  --brand: oklch(0.52 0.14 132);
+  --brand-foreground: oklch(0.99 0.01 125);
+  --brand-fill: oklch(0.9 0.2 127);
+  --brand-fill-foreground: oklch(0.21 0.012 260);
+  --secondary: oklch(0.965 0.04 125);
+  --secondary-foreground: oklch(0.36 0.09 132);
+  --muted: oklch(0.962 0.004 85);
+  --muted-foreground: oklch(0.5 0.01 260);
+  --accent: oklch(0.965 0.04 125);
+  --accent-foreground: oklch(0.36 0.09 132);
 
   --highlight: oklch(0.83 0.15 78);
   --highlight-foreground: oklch(0.28 0.06 60);
-  --success: oklch(0.58 0.14 155);
-  --success-foreground: oklch(0.985 0.01 155);
+  --success: oklch(0.52 0.14 132);
+  --success-foreground: oklch(0.99 0.01 125);
   --warning: oklch(0.96 0.05 85);
   --warning-foreground: oklch(0.4 0.09 65);
   --destructive: oklch(0.57 0.22 27);
   --destructive-foreground: oklch(0.985 0.01 27);
 
-  --border: oklch(0.912 0.009 85);
-  --input: oklch(0.89 0.01 85);
-  --ring: oklch(0.5 0.2 276);
+  --border: oklch(0.912 0.006 85);
+  --input: oklch(0.89 0.008 85);
+  --ring: oklch(0.52 0.14 132);
 
-  --chart-1: oklch(0.5 0.2 276);
+  --chart-1: oklch(0.52 0.14 132);
   --chart-2: oklch(0.83 0.15 78);
-  --chart-3: oklch(0.6 0.13 190);
+  --chart-3: oklch(0.21 0.012 260);
   --chart-4: oklch(0.62 0.18 340);
-  --chart-5: oklch(0.58 0.14 155);
+  --chart-5: oklch(0.6 0.12 250);
 }
 
 .dark {
-  --background: oklch(0.17 0.022 276);
-  --foreground: oklch(0.955 0.008 276);
-  --card: oklch(0.21 0.025 276);
-  --card-foreground: oklch(0.955 0.008 276);
-  --popover: oklch(0.22 0.026 276);
-  --popover-foreground: oklch(0.955 0.008 276);
+  --background: oklch(0.185 0.008 260);
+  --foreground: oklch(0.95 0.006 85);
+  --card: oklch(0.215 0.009 260);
+  --card-foreground: oklch(0.95 0.006 85);
+  --popover: oklch(0.225 0.01 260);
+  --popover-foreground: oklch(0.95 0.006 85);
 
-  --primary: oklch(0.72 0.14 278);
-  --primary-foreground: oklch(0.18 0.04 276);
-  --secondary: oklch(0.27 0.045 276);
-  --secondary-foreground: oklch(0.88 0.06 278);
-  --muted: oklch(0.24 0.025 276);
-  --muted-foreground: oklch(0.72 0.025 276);
-  --accent: oklch(0.28 0.05 276);
-  --accent-foreground: oklch(0.9 0.05 278);
+  --primary: oklch(0.95 0.006 85);
+  --primary-foreground: oklch(0.21 0.012 260);
+  --brand: oklch(0.9 0.2 127);
+  --brand-foreground: oklch(0.2 0.03 130);
+  --brand-fill: oklch(0.9 0.2 127);
+  --brand-fill-foreground: oklch(0.2 0.03 130);
+  --secondary: oklch(0.29 0.035 130);
+  --secondary-foreground: oklch(0.92 0.08 125);
+  --muted: oklch(0.25 0.009 260);
+  --muted-foreground: oklch(0.72 0.01 260);
+  --accent: oklch(0.29 0.035 130);
+  --accent-foreground: oklch(0.92 0.08 125);
 
   --highlight: oklch(0.84 0.14 80);
   --highlight-foreground: oklch(0.24 0.05 60);
-  --success: oklch(0.7 0.14 155);
-  --success-foreground: oklch(0.18 0.04 155);
+  --success: oklch(0.9 0.2 127);
+  --success-foreground: oklch(0.2 0.03 130);
   --warning: oklch(0.3 0.06 75);
   --warning-foreground: oklch(0.9 0.08 85);
   --destructive: oklch(0.66 0.2 25);
@@ -80,18 +92,19 @@
 
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 14%);
-  --ring: oklch(0.72 0.14 278);
+  --ring: oklch(0.9 0.2 127);
 
-  --chart-1: oklch(0.72 0.14 278);
+  --chart-1: oklch(0.9 0.2 127);
   --chart-2: oklch(0.84 0.14 80);
-  --chart-3: oklch(0.72 0.12 190);
+  --chart-3: oklch(0.95 0.006 85);
   --chart-4: oklch(0.72 0.16 340);
-  --chart-5: oklch(0.7 0.14 155);
+  --chart-5: oklch(0.72 0.1 250);
 }
 
 @theme inline {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-heading: var(--font-fraunces), ui-serif, Georgia, serif;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -101,6 +114,10 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-fill: var(--brand-fill);
+  --color-brand-fill-foreground: var(--brand-fill-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -145,43 +162,190 @@
 }
 
 /*
- * Excalidraw in Mentroo's colours. Its variables live on `.excalidraw` (and
- * `.excalidraw.theme--dark`); `.board-canvas` raises specificity so ours win in both themes.
+ * Excalidraw in Mentroo's design system. Excalidraw reads its colours, borders, radii and
+ * shadows from these variables; pointing each at our tokens makes its menu, panels, dialogs and
+ * buttons look like our shadcn components, in both themes (the tokens switch with .dark).
+ * `.theme--dark` is listed too because Excalidraw redefines the variables there. Its dialogs
+ * (export image, help, Mermaid…) and the eyedropper render outside the board, in their own
+ * `.excalidraw` containers on <body>, so those are listed as well.
  */
-.board-canvas .excalidraw {
+.board-canvas .excalidraw,
+.board-canvas .excalidraw.theme--dark,
+body > .excalidraw.excalidraw-modal-container,
+body > .excalidraw.excalidraw-modal-container.theme--dark,
+body > .excalidraw.excalidraw-eye-dropper-backdrop,
+body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
   --ui-font: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --color-primary: oklch(0.5 0.2 276);
-  --color-primary-darker: oklch(0.45 0.2 276);
-  --color-primary-darkest: oklch(0.4 0.19 276);
-  --color-primary-hover: oklch(0.46 0.2 276);
-  --color-primary-light: oklch(0.93 0.035 276);
-  --color-primary-light-darker: oklch(0.89 0.05 276);
-  --color-brand-hover: oklch(0.46 0.2 276);
-  --color-brand-active: oklch(0.42 0.2 276);
-  --color-selection: oklch(0.5 0.2 276);
-  --color-surface-primary-container: oklch(0.93 0.035 276);
-  --color-on-primary-container: oklch(0.3 0.15 276);
-  --color-surface-high: oklch(0.955 0.022 276);
-  --focus-highlight-color: oklch(0.5 0.2 276);
+
+  /* Brand: Excalidraw's "primary" (selection, active tool, sliders, links) is our teal */
+  --color-primary: var(--brand);
+  --color-primary-darker: color-mix(in oklch, var(--brand) 88%, var(--foreground));
+  --color-primary-darkest: color-mix(in oklch, var(--brand) 76%, var(--foreground));
+  --color-primary-hover: var(--color-primary-darker);
+  --color-brand-hover: var(--color-primary-darker);
+  --color-brand-active: var(--color-primary-darkest);
+  --color-primary-light: var(--secondary);
+  --color-primary-light-darker: color-mix(in oklch, var(--secondary) 75%, var(--brand));
+  --color-surface-primary-container: var(--secondary);
+  --color-on-primary-container: var(--secondary-foreground);
+  --color-selection: var(--brand);
+  --select-highlight-color: var(--brand);
+  --focus-highlight-color: var(--ring);
+  --link-color: var(--brand);
+  --color-logo-icon: var(--brand);
+
+  /* Surfaces and text */
+  --island-bg-color: var(--card);
+  --popup-bg-color: var(--popover);
+  --sidebar-bg-color: var(--card);
+  --color-surface-lowest: var(--card);
+  --color-surface-low: var(--muted);
+  --color-surface-mid: var(--muted);
+  --color-surface-high: var(--accent);
+  --color-on-surface: var(--foreground);
+  --text-primary-color: var(--foreground);
+  --icon-fill-color: var(--foreground);
+  --popup-text-color: var(--popover-foreground);
+  --popup-secondary-bg-color: var(--muted);
+  --keybinding-color: var(--muted-foreground);
+  --color-muted: var(--border);
+  --color-muted-darker: var(--muted-foreground);
+  --overlay-bg-color: color-mix(in oklch, var(--background) 70%, transparent);
+
+  /* Borders */
+  --default-border-color: var(--border);
+  --dialog-border-color: var(--border);
+  --sidebar-border-color: var(--border);
+  --list-border-color: var(--border);
+  --avatar-border-color: var(--border);
+  --color-gray-20: var(--border);
+  --color-border-outline: var(--muted-foreground);
+  --color-border-outline-variant: var(--border);
+  --userlist-collaborators-border-color: var(--border);
+  --userlist-hint-bg-color: var(--muted);
+  --userlist-hint-heading-color: var(--foreground);
+  --userlist-hint-text-color: var(--muted-foreground);
+
+  /* Inputs */
+  --input-bg-color: var(--background);
+  --input-border-color: var(--input);
+  --input-hover-bg-color: var(--muted);
+  --input-label-color: var(--muted-foreground);
+  --ExcTextField--border: var(--input);
+
+  /* Buttons: a card with a border, like ours */
+  --button-bg: var(--card);
+  --button-border: var(--border);
+  --button-hover-bg: var(--accent);
+  --button-active-bg: var(--accent);
+  --button-active-border: var(--brand);
+  --button-gray-1: var(--muted);
+  --button-gray-2: var(--accent);
+  --button-gray-3: var(--border);
+  --button-destructive-bg-color: color-mix(in oklch, var(--destructive) 12%, var(--card));
+  --button-destructive-color: var(--destructive);
+  --color-danger: var(--destructive);
+  --color-slider-track: var(--secondary);
+  --color-slider-thumb: var(--brand);
+
+  /* Shape: our radius and shadcn's shadows (a 1px ring stands in for the border) */
+  --border-radius-md: calc(var(--radius) - 2px);
+  --border-radius-lg: var(--radius);
+  --shadow-island: 0 1px 2px 0 rgb(0 0 0 / 0.05), 0 0 0 1px var(--border);
+  --modal-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --sidebar-shadow: var(--modal-shadow);
+  --library-dropdown-shadow:
+    0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1), 0 0 0 1px var(--border);
 }
 
-.board-canvas .excalidraw.theme--dark {
-  --color-primary: oklch(0.72 0.14 278);
-  --color-primary-darker: oklch(0.77 0.12 278);
-  --color-primary-darkest: oklch(0.8 0.11 278);
-  --color-primary-hover: oklch(0.77 0.12 278);
-  --color-primary-light: oklch(0.32 0.07 276);
-  --color-primary-light-darker: oklch(0.36 0.08 276);
-  --color-brand-hover: oklch(0.77 0.12 278);
-  --color-brand-active: oklch(0.82 0.1 278);
-  --color-selection: oklch(0.72 0.14 278);
-  --color-surface-primary-container: oklch(0.32 0.07 276);
-  --color-on-primary-container: oklch(0.92 0.04 278);
-  --color-surface-high: oklch(0.28 0.04 276);
-  --color-surface-low: oklch(0.21 0.025 276);
-  --color-surface-mid: oklch(0.19 0.024 276);
-  --island-bg-color: oklch(0.21 0.025 276);
-  --focus-highlight-color: oklch(0.72 0.14 278);
+/* Our People panel lists everyone and lets you follow them; Excalidraw's own list is a second one. */
+.board-canvas .excalidraw .UserList {
+  display: none;
+}
+
+/* Our board sheet (components/board/board-sheet.tsx) replaces Excalidraw's main menu. */
+.board-canvas .excalidraw .main-menu-trigger {
+  display: none;
+}
+
+/*
+ * Excalidraw's style panel (stroke, fill, width… for the selection or the tool in use) is a
+ * drawer on the left edge: our pull tab (StyleToggle in tool-dock.tsx) slides it out and back.
+ * It starts below our top row and stops above the drawing dock, which sets --dock-top.
+ */
+.board-canvas .excalidraw .selected-shape-actions .App-menu__left {
+  position: fixed;
+  top: calc(var(--board-top, 0px) + 4.25rem);
+  left: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 14rem;
+  --drawer-space: calc(var(--board-top, 0px) + 4.25rem + var(--dock-top, 5rem) + 1rem);
+  /* biome-ignore lint/complexity/noImportantStyles: Excalidraw sets max-height inline from its own layout */
+  max-height: calc(100dvh - var(--drawer-space)) !important;
+  overflow-y: auto;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  box-shadow:
+    var(--modal-shadow),
+    0 0 0 1px var(--border);
+  transition: translate 200ms ease-out;
+}
+.board-canvas:not([data-style-panel="open"]) .excalidraw .selected-shape-actions .App-menu__left {
+  translate: -100% 0;
+  visibility: hidden;
+  transition:
+    translate 200ms ease-out,
+    visibility 0s 200ms;
+}
+
+/* On phones Excalidraw's hints sit under our row of controls at the top: move them below it. */
+.board-canvas .excalidraw--mobile .HintViewer {
+  margin-top: 2.25rem;
+}
+
+/* Our ToolDock replaces Excalidraw's toolbar (its tools, shortcuts and panel all still work). */
+.board-canvas .excalidraw .App-toolbar-container,
+.board-canvas .excalidraw .App-toolbar--mobile {
+  display: none;
+}
+
+/* Zoom and undo hard-code a grey fill; make them cards like the rest. */
+.board-canvas .excalidraw .zoom-actions,
+.board-canvas .excalidraw .undo-redo-buttons {
+  box-shadow: var(--shadow-island);
+}
+.board-canvas .excalidraw .zoom-button,
+.board-canvas .excalidraw .undo-redo-buttons button {
+  /* biome-ignore lint/complexity/noImportantStyles: Excalidraw sets this with !important */
+  background-color: var(--card) !important;
+}
+.board-canvas .excalidraw .zoom-button:hover,
+.board-canvas .excalidraw .undo-redo-buttons button:hover {
+  /* biome-ignore lint/complexity/noImportantStyles: Excalidraw sets this with !important */
+  background-color: var(--accent) !important;
+}
+
+/* The menu, Library and Help buttons: cards with a border, like our outline buttons. */
+.board-canvas .excalidraw .dropdown-menu-button,
+.board-canvas .excalidraw .sidebar-trigger,
+.board-canvas .excalidraw .help-icon {
+  background-color: var(--card);
+  box-shadow: var(--shadow-island);
+}
+.board-canvas .excalidraw .dropdown-menu-button:hover,
+.board-canvas .excalidraw .sidebar-trigger:hover,
+.board-canvas .excalidraw .help-icon:hover {
+  background-color: var(--accent);
+}
+
+/* Menus like shadcn's dropdown: rounded, bordered, a little padding, rounded items. */
+.board-canvas .excalidraw .dropdown-menu .dropdown-menu-container {
+  border-radius: var(--radius);
+  box-shadow: var(--library-dropdown-shadow);
+  padding: 0.25rem;
+}
+.board-canvas .excalidraw .dropdown-menu .dropdown-menu-item {
+  border-radius: calc(var(--radius) - 4px);
 }
 
 /*
@@ -296,7 +460,7 @@
 }
 @keyframes talking {
   50% {
-    box-shadow: 0 0 0 4px color-mix(in oklch, var(--success) 35%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--brand) 35%, transparent);
   }
 }
 
@@ -309,6 +473,29 @@
 @keyframes wave {
   50% {
     transform: scaleY(0.45);
+  }
+}
+
+/* Rolling rows ("Made for"): each row holds its list twice and slides by half its width. */
+.marquee-wrap {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+}
+.marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 45s linear infinite;
+}
+.marquee[data-reverse] {
+  animation-direction: reverse;
+  animation-duration: 55s;
+}
+.marquee-wrap:hover .marquee {
+  animation-play-state: paused;
+}
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
   }
 }
 
@@ -329,5 +516,19 @@
   .talking,
   .wave {
     animation: none;
+  }
+  /* Still: one copy of each list, wrapped and centred. */
+  .marquee-wrap {
+    mask-image: none;
+  }
+  .marquee {
+    animation: none;
+    width: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.75rem;
+  }
+  .marquee [data-copy] {
+    display: none;
   }
 }

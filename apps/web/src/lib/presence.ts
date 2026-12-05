@@ -12,12 +12,23 @@ import type {
 } from '@excalidraw/excalidraw/types';
 import type { Presence } from '@mentroo/shared';
 import type { Awareness } from 'y-protocols/awareness';
+import { batched, FRAME_MS } from './batch';
 
 type Pointer = NonNullable<Presence['pointer']>;
 type View = NonNullable<Presence['view']>;
 
-const POINTER_MS = 33;
 const VIEW_MS = 50;
+/** Selections bigger than this aren't outlined on other people's screens. */
+const MAX_SELECTED = 200;
+
+/**
+ * How often to send the pointer, by how many people are on the board. Every move goes to
+ * everyone, so at a fixed rate the traffic grows with the square of the group: 50 people would
+ * be 75,000 messages a second. This keeps a board near 10,000 whatever its size. A laser, or the
+ * person presenting, stays smooth: there are few of them and everyone is watching.
+ */
+export const pointerInterval = (people: number, watched: boolean) =>
+  watched ? 33 : Math.min(1000, Math.max(33, (people * people) / 10));
 
 /** Room around a slide, as a share of its size, so its edges don't touch the screen's. */
 const SLIDE_MARGIN = 0.04;
@@ -73,9 +84,12 @@ export class PresenceSync {
   ) {
     this.me = awareness.clientID;
 
-    const onAwareness = () => this.onAwareness();
+    const onAwareness = batched(() => this.onAwareness(), FRAME_MS);
     awareness.on('change', onAwareness);
-    this.disposers.push(() => awareness.off('change', onAwareness));
+    this.disposers.push(() => {
+      awareness.off('change', onAwareness);
+      onAwareness.cancel();
+    });
 
     this.disposers.push(
       api.onChange((elements, appState) => {
@@ -109,12 +123,14 @@ export class PresenceSync {
     this.onAwareness();
   }
 
-  /** Excalidraw's onPointerUpdate. Moves are sent ~30 times a second; presses and releases at once. */
+  /** Excalidraw's onPointerUpdate. Moves are paced (pointerInterval); presses and releases go at once. */
   pointer(pointer: Pointer, button: 'up' | 'down') {
     this.pointerNext = { pointer, button };
     const pressChanged = button !== this.button;
     this.button = button;
-    const wait = POINTER_MS - (Date.now() - this.lastPointerAt);
+    const watched = this.slide >= 0 || (pointer.tool === 'laser' && button === 'down');
+    const every = pointerInterval(this.awareness.getStates().size, watched);
+    const wait = every - (Date.now() - this.lastPointerAt);
     if (pressChanged || wait <= 0) return this.sendPointer();
     this.pointerTimer ??= setTimeout(() => this.sendPointer(), wait);
   }
@@ -139,7 +155,8 @@ export class PresenceSync {
     this.selectedKey = key;
     this.awareness.setLocalStateField(
       'selected',
-      Object.fromEntries(ids.map((id) => [id, true as const])),
+      // It travels with every pointer move, so a whole board selected isn't worth sending.
+      ids.length > MAX_SELECTED ? {} : Object.fromEntries(ids.map((id) => [id, true as const])),
     );
   }
 
@@ -202,6 +219,11 @@ export class PresenceSync {
     }
     if (presenter !== null && !this.optedOut && this.following !== presenter)
       this.setUserToFollow(presenter);
+  }
+
+  /** Follow someone's view (or stop, with null): the People panel's "Follow". */
+  follow(clientId: number | null) {
+    this.setUserToFollow(clientId);
   }
 
   /** Follow the presenter again after looking around. */

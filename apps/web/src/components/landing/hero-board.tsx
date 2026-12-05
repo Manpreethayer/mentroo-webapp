@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Circle,
+  CloudCheck,
   Eraser,
   Image as ImageIcon,
   Menu,
@@ -36,7 +37,7 @@ export function HeroBoard({ className }: { className?: string }) {
         className,
       )}
       role="img"
-      aria-label="A Mentroo board during a session: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer, two people on the call, and the session recording."
+      aria-label="A Mentroo board in use: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer, two people on the call, and the recording timer."
     >
       {/* Top bar, as in the app. */}
       <div className="flex items-center justify-between gap-3 border-b bg-background/60 px-3 py-2">
@@ -59,7 +60,7 @@ export function HeroBoard({ className }: { className?: string }) {
         </div>
         <div className="flex items-center gap-1.5">
           <span className="hidden items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-muted-foreground text-xs md:inline-flex">
-            <span className="size-2 rounded-full bg-success" /> Live
+            <CloudCheck className="size-3.5 text-brand" /> Saved
           </span>
           <span className="flex -space-x-1.5">
             {[
@@ -201,7 +202,8 @@ export function HeroBoard({ className }: { className?: string }) {
             className="draw"
             style={d(3.6)}
             pathLength={1}
-            stroke="var(--primary)"
+            // A drawing on the board, so one of the board's inks (blue), not a Mentroo colour.
+            stroke="#1971c2"
             strokeWidth={14}
             d="M135 328 L135 296 M185 328 L185 268 M235 328 L235 236"
           />
@@ -282,7 +284,7 @@ function CallTile({ name, color, talking }: { name: string; color: string; talki
     <div
       className={cn(
         'relative flex h-20 w-32 items-center justify-center overflow-hidden rounded-xl bg-zinc-800 shadow-md',
-        talking && 'talking ring-2 ring-success',
+        talking && 'talking ring-2 ring-brand',
       )}
     >
       <span

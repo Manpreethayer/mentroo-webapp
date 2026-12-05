@@ -1,9 +1,9 @@
 import { createTokenVerifier } from '@mentroo/auth';
-import { and, boards, createDb, eq, isNotNull, isNull, lt, sessions, sql } from '@mentroo/db';
-import { SESSION_CHANNEL, type SessionSignal } from '@mentroo/shared';
+import { createDb, sql } from '@mentroo/db';
 import closeWithGrace from 'close-with-grace';
 import { Redis } from 'ioredis';
 import { buildApp } from './app';
+import { cleanUp } from './cleanup';
 import { loadConfig } from './config';
 import { createInvites } from './invite';
 import { createBoardMedia } from './media';
@@ -47,42 +47,19 @@ const app = await buildApp({
   storage,
   turn,
   media,
+  // Supabase Auth's users live in the same database; its other tables follow by cascade.
+  deleteSignIn: async (userId) => {
+    await db.execute(sql`delete from auth.users where id = ${userId}`);
+  },
 });
 if (!media) app.log.warn('CLOUDFLARE_SFU_APP_ID/SECRET not set: boards work, calls are off');
 
-/**
- * Housekeeping, once a minute on every instance (each step is safe to run twice):
- * end guests' sessions that ran past their limit, and delete guest boards that expired.
- */
-async function sweep() {
-  const overdue = await db
-    .update(sessions)
-    .set({ endedAt: sql`now()` })
-    .where(
-      and(isNull(sessions.endedAt), isNotNull(sessions.endsAt), lt(sessions.endsAt, new Date())),
-    )
-    .returning({ id: sessions.id, boardId: sessions.boardId });
-  for (const l of overdue) {
-    const signal: SessionSignal = {
-      boardId: l.boardId,
-      event: { type: 'session.ended', sessionId: l.id },
-    };
-    await redis.publish(SESSION_CHANNEL, JSON.stringify(signal));
-  }
-  const expired = await db
-    .select({ id: boards.id })
-    .from(boards)
-    .where(and(isNotNull(boards.expiresAt), lt(boards.expiresAt, new Date())))
-    .limit(50);
-  for (const b of expired) {
-    await storage.deletePrefix(config.S3_BUCKET_FILES, `boards/${b.id}/`);
-    await storage.deletePrefix(config.S3_BUCKET_RECORDINGS, `boards/${b.id}/`);
-    await db.delete(boards).where(eq(boards.id, b.id));
-    app.log.info({ boardId: b.id }, 'deleted expired guest board');
-  }
-}
 const sweeper = setInterval(() => {
-  sweep().catch((err) => app.log.error({ err }, 'sweep failed'));
+  cleanUp({ db, redis, storage, config })
+    .then((done) => {
+      if (done && Object.values(done).some(Boolean)) app.log.info(done, 'cleaned up');
+    })
+    .catch((err) => app.log.error({ err }, 'cleanup failed'));
 }, 60_000);
 
 closeWithGrace({ delay: 10_000 }, async ({ err }) => {

@@ -29,7 +29,7 @@ export function GuestBanner({ expiresAt, boardId }: { expiresAt: string | null; 
       <Clock className="size-4 shrink-0" />
       <span>
         This board is deleted in {days} {days === 1 ? 'day' : 'days'}. Sign in free to keep it and
-        watch replays.
+        watch recordings.
       </span>
       <Button size="sm" onClick={() => router.push(loginFor(boardId))}>
         Keep it
@@ -87,17 +87,17 @@ export function ClaimBanner({
   );
 }
 
-/** After a guest ends their first session: the moment we ask them to keep it. */
+/** After a guest stops recording: the moment we ask them to keep it. */
 export function SavePrompt({ boardId, onClose }: { boardId: string; onClose: () => void }) {
   const router = useRouter();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Your session is saved, for now</DialogTitle>
+          <DialogTitle>Your recording is saved, for now</DialogTitle>
           <DialogDescription>
-            Sign in free to keep this board, watch the replay with audio, and reuse the same link
-            next time. Otherwise the board is deleted in 7 days.
+            Sign in free to keep this board, watch the recording, and reuse the same link next time.
+            Otherwise the board is deleted in 7 days.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

@@ -5,6 +5,7 @@ import { Circle, Mic, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { serverNow } from '@/lib/server-clock';
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -27,11 +28,11 @@ export function SessionControls({
   onStart: () => void | Promise<void>;
   onEnd: () => void | Promise<void>;
 }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(serverNow);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!session) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(t);
   }, [session]);
 
@@ -51,15 +52,17 @@ export function SessionControls({
         <TooltipTrigger asChild>
           <Button
             className="h-9 shadow-xs"
-            aria-label="Start session"
+            aria-label="Record"
             disabled={busy}
             onClick={() => run(onStart)}
           >
-            <Circle className="fill-current" />{' '}
-            <span className="hidden sm:inline">Start session</span>
+            <Circle className="fill-destructive text-destructive" />{' '}
+            <span className="hidden sm:inline">Record</span>
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Start session: records the board and the call for replay</TooltipContent>
+        <TooltipContent>
+          Record the board, and the call’s sound, to watch again later
+        </TooltipContent>
       </Tooltip>
     );
   }
@@ -71,11 +74,12 @@ export function SessionControls({
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex h-full items-center gap-2 px-3 font-medium tabular-nums">
+            <span className="sr-only">Recording, </span>
             <span className="relative flex size-2.5">
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-destructive opacity-60" />
               <span className="relative inline-flex size-2.5 rounded-full bg-destructive" />
             </span>
-            {/* The last 10 minutes of a guest's session count down instead (same width). */}
+            {/* The last 10 minutes of a guest's recording count down instead (same width). */}
             {left !== null && left < 10 * 60_000 ? (
               <span className="rounded bg-highlight px-1.5 py-0.5 text-highlight-foreground text-xs">
                 {clock(left)} left
@@ -86,21 +90,26 @@ export function SessionControls({
             {recording && <Mic className="size-3.5 text-muted-foreground" />}
           </span>
         </TooltipTrigger>
-        <TooltipContent>
-          {recording ? 'Recording the board and audio' : 'Recording the board'}
+        <TooltipContent className="max-w-64">
+          {isOwner
+            ? recording
+              ? 'Recording the board and the call audio. Everyone on the board can see that it’s on.'
+              : 'Recording the board. Join the call to record audio too.'
+            : 'The board is being recorded, and the call’s sound while the host is on the call. Everyone on this board can watch it later.'}
         </TooltipContent>
       </Tooltip>
       {isOwner ? (
         <Button
           variant="ghost"
           className="h-full rounded-none border-l"
+          aria-label="Stop recording"
           disabled={busy}
           onClick={() => run(onEnd)}
         >
-          <Square className="fill-current" /> End
+          <Square className="fill-current" /> Stop
         </Button>
       ) : (
-        <span className="border-l px-3 text-muted-foreground">Session</span>
+        <span className="border-l px-3 font-medium text-destructive">Recording</span>
       )}
     </div>
   );

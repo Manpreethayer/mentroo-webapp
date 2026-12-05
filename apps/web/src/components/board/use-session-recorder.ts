@@ -21,19 +21,21 @@ export function useSessionRecorder({
 }) {
   const ref = useRef<SessionRecorder | null>(null);
   const [recording, setRecording] = useState(false);
+  // Not the object: the server announces a session we already know about, and a new object for
+  // the same session must not restart the recording.
+  const sessionId = session?.id;
+  const startedAt = session?.startedAt;
 
   useEffect(() => {
-    if (!enabled || !session || !call) return;
+    if (!enabled || !sessionId || !startedAt || !call) return;
     const sync = () => {
       const s = call.snapshot;
       const local = call.localAudioTrack();
       if (s.status === 'joined' && local) {
         const tracks = [local, ...call.remoteAudioTracks()];
         if (!ref.current) {
-          ref.current = new SessionRecorder(
-            session.id,
-            new Date(session.startedAt).getTime(),
-            (m) => toast.error(m),
+          ref.current = new SessionRecorder(sessionId, new Date(startedAt).getTime(), (m) =>
+            toast.error(m),
           );
           ref.current.start(tracks);
           setRecording(true);
@@ -53,7 +55,7 @@ export function useSessionRecorder({
       setRecording(false);
       void r?.stop();
     };
-  }, [enabled, session, call]);
+  }, [enabled, sessionId, startedAt, call]);
 
   const stop = useCallback(async () => {
     const r = ref.current;

@@ -6,9 +6,10 @@ and the voice together. 1:1 or a group is just who the host invites.
 
 **Words.** The product is not classroom-only. The UI and the code use the same words:
 **host** (the board's owner, `role: 'owner'`), **participants** (everyone who joined with the
-link, `role: 'participant'`) and **session** (a recorded stretch of time on a board, the
-`sessions` table). The SFU's own "sessions" are always called media or SFU sessions. A board is
-on the host's dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
+link, `role: 'participant'`) and **recording** (a recorded stretch of time on a board). Code calls
+a recording a session (the `sessions` table) and watching one a replay; people never see those
+words. The SFU's own "sessions" are always called media or SFU sessions. A board is on the host's
+dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
 
 ## How it fits together
 
@@ -26,7 +27,7 @@ on the host's dashboard once it's saved (`boards.saved_at`); quick boards have n
 
 | Folder            | What it is                                                                                                                  |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | Next.js app: landing, sign-in, dashboard, board (`/b/:id`), replay (`/b/:id/replay/:sessionId`)                             |
+| `apps/web`        | Next.js app: landing, sign-in, dashboard (boards, replays, shared, deleted), board (`/b/:id`), replay                       |
 | `apps/api`        | REST API: profiles, boards, invites and people, sessions and audio, images, SFU broker, cleanup of expired guest boards     |
 | `apps/collab`     | Hocuspocus server: board documents (stored in `board_docs`), session recording (`sessions.start_state` + `session_updates`) |
 | `packages/shared` | Zod contracts, the Yjs document layout, constants                                                                           |
@@ -36,12 +37,15 @@ on the host's dashboard once it's saved (`boards.saved_at`); quick boards have n
 ### Key decisions
 
 - **Board sync.** The Yjs doc holds `Y.Map<elementId, element>`. Excalidraw already resolves
-  concurrent edits per element by `version`, so each element is one map value and the newest
-  version wins. Remote changes never enter your undo history. See `apps/web/src/lib/board-sync.ts`.
+  concurrent edits per element by `version` (then `versionNonce`), so each element is one map
+  value and the newest wins, by the same rule on every screen. Remote changes never enter your
+  undo history. How often you send depends on how much you're changing. Shapes deleted over a day
+  ago are dropped when a board loads. See `apps/web/src/lib/board-sync.ts`.
 - **Presence.** Yjs awareness carries each person's cursor and laser (with the button state
   Excalidraw needs to draw a remote trail), their selection, "away" while their tab is hidden,
-  and follow mode: click someone in Excalidraw's avatar list and your view tracks theirs; they
-  publish their visible area only while someone follows them. See `apps/web/src/lib/presence.ts`.
+  and follow mode: Follow in the People panel makes your view track theirs; they publish their
+  visible area only while someone follows them. Pointers are sent less often the more people are
+  there, so traffic stays bounded (a board holds 100 people). See `apps/web/src/lib/presence.ts`.
 - **Present mode.** The host presses Present and everyone else follows their view, late joiners
   included. Excalidraw frames are the slides, in the order they were made; with no frames it is
   just "follow me". On a slide the host sends the frame's bounds, so each screen fits the slide
@@ -53,12 +57,13 @@ on the host's dashboard once it's saved (`boards.saved_at`); quick boards have n
   channel. The API checks that you only pull tracks from people on the same board.
   See `apps/web/src/lib/call.ts` and `apps/api/src/routes/media.ts`.
 - **Groups.** Anyone with the invite link joins the board and the call. Everyone is heard;
-  each person receives at most 6 cameras (the host first), so a big group costs linearly, not
-  quadratically, on the SFU. The host can turn off "Everyone can draw" (enforced by the collab
+  each person receives only the cameras on their screen, at most 6 (none while video is hidden),
+  so a big group costs linearly, not quadratically, on the SFU. The host can turn off "Everyone can draw" (enforced by the collab
   server: read-only connections' edits are dropped), ask one person or everyone to mute (they can
   unmute themselves, like Meet), and remove someone (instant; reset the link to keep them out).
 - **Replay.** When a session starts, the collab server saves the board as it is
-  (`start_state`), then appends every change with its time (batched, one insert per second).
+  (`start_state`), then appends every change with its time (merged per 100 ms, written once a
+  second; see `session-log.ts`). A session nobody has been on for 15 minutes ends by itself.
   Audio is recorded in the host's browser (their mic plus everyone they hear, mixed) and
   uploaded in 10 s chunks. Replay = start state + changes up to time _t_, in sync with the audio.
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
@@ -68,7 +73,7 @@ on the host's dashboard once it's saved (`boards.saved_at`); quick boards have n
 - **Security.** Every table has RLS on with no policies, so nothing is reachable through
   Supabase's Data API; the services connect as the database owner. Invite tokens are HMACs in the
   URL fragment, and resetting the link invalidates old ones. Turnstile protects every sign-in.
-  The collab server checks every client message (`checkMessage`): clients can't broadcast
+  The collab server checks every client message (`messages.ts`): clients can't broadcast
   stateless events (only the server sends "removed", "muted" and settings), and can only set
   presence for their own connection, as themselves, with their real role. View-only is enforced
   there too; turning drawing back on re-syncs participants so a dropped edit can't stall them.
@@ -106,6 +111,15 @@ Open http://localhost:3100. To be two people at once, open the invite link on
 `http://127.0.0.1:3100` (a separate origin gets its own session). Sign-in codes land in the local
 inbox at http://127.0.0.1:55324.
 
+### Tests
+
+```bash
+pnpm test
+```
+
+They use the local stack: each file makes its own database and drops it. One runs two real collab
+servers side by side. Without Postgres running, the tests that need it are skipped.
+
 ### Calls need Cloudflare keys
 
 Without them, boards, sessions and replays all work, but "Join call" says calls aren't set up.
@@ -129,7 +143,7 @@ CLOUDFLARE_TURN_API_TOKEN=…
   `NEXT_PUBLIC_STORAGE_ORIGIN` (the S3 bucket origin, for the security policy) and a real
   `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
 - **Supabase:** email OTP with the template in `supabase/templates/otp.html`, anonymous sign-ins
-  on, Turnstile on, `mailer_autoconfirm = false` (otherwise guests can attach any email without
+  on (raise their hourly limit per address from 30: a school or office shares one), Turnstile on, `mailer_autoconfirm = false` (otherwise guests can attach any email without
   a code).
 - **S3:** two private buckets, `board-files` and `recordings`. Set `S3_*` without an endpoint.
 - **Cloudflare DNS:** point `api` and `collab` at the ALB as DNS-only (grey cloud).
@@ -141,4 +155,5 @@ CLOUDFLARE_TURN_API_TOKEN=…
   service and S3 buckets).
 - Calls are tested locally only (two browser tabs with generated audio and video, through the real
   Cloudflare SFU and TURN): not yet with real cameras, phones or networks behind strict NATs.
-- Automated tests: only typecheck and lint so far.
+- Sign-in emails need a real email provider; privacy policy and terms; error monitoring.
+- The free plan's board limit (`LIMITS.freeBoards`) isn't enforced.

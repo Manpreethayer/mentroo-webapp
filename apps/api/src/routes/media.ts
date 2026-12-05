@@ -1,3 +1,4 @@
+import { and, boardMembers, eq, inArray } from '@mentroo/db';
 import {
   CloseTracksBody,
   MediaSession,
@@ -113,21 +114,53 @@ export const mediaRoutes: FastifyPluginAsyncZod = async (app) => {
       const user = currentUser(req);
       await requireBoard(db, req.params.id, user.id);
       await own(req.params.id, user.id, req.body.sessionId);
-      const remote = await media().owner(req.body.remoteSessionId);
-      // Only tracks of people on this same board, and still on it.
-      if (!remote || remote.boardId !== req.params.id)
-        throw new HttpError(404, 'peer_gone', 'That person has left the call.');
-      await requireBoard(db, req.params.id, remote.userId);
-      const { sessionId, remoteSessionId, trackNames } = req.body;
+      const { sessionId, tracks } = req.body;
+      // Only tracks of people on this same board, and still on it. Anyone else is reported back
+      // as gone: one person leaving mustn't cost you the rest of the call.
+      const owners = await media().owners([...new Set(tracks.map((t) => t.remoteSessionId))]);
+      const userIds = [...owners.values()]
+        .filter((o) => o.boardId === req.params.id)
+        .map((o) => o.userId);
+      const members = new Set(
+        userIds.length
+          ? (
+              await db
+                .select({ id: boardMembers.userId })
+                .from(boardMembers)
+                .where(
+                  and(
+                    eq(boardMembers.boardId, req.params.id),
+                    inArray(boardMembers.userId, userIds),
+                  ),
+                )
+            ).map((m) => m.id)
+          : [],
+      );
+      const allowed = tracks.filter((t) => {
+        const o = owners.get(t.remoteSessionId);
+        return o?.boardId === req.params.id && members.has(o.userId);
+      });
+      const gone = tracks
+        .filter((t) => !allowed.includes(t))
+        .map((t) => ({ ...t, mid: null, error: 'gone' }));
+      if (!allowed.length) return { offer: null, tracks: gone };
       const result = await sfuCall(sessionId, () =>
         media().sfu.pull(
           sessionId,
-          trackNames.map((trackName) => ({ sessionId: remoteSessionId, trackName })),
+          allowed.map((t) => ({ sessionId: t.remoteSessionId, trackName: t.trackName })),
         ),
       );
       return {
         offer: result.offer,
-        tracks: result.tracks.map((t) => ({ trackName: t.trackName, mid: t.mid, error: t.error })),
+        tracks: [
+          ...result.tracks.map((t) => ({
+            remoteSessionId: t.sessionId,
+            trackName: t.trackName,
+            mid: t.mid,
+            error: t.error,
+          })),
+          ...gone,
+        ],
       };
     },
   );

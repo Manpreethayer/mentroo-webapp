@@ -1,14 +1,29 @@
 import type {
   Board,
+  BoardListQuery,
   BoardSummary,
   IceServer,
   Me,
+  Page,
   Replay,
+  ReplayUpdates,
   Session,
+  SessionListItem,
   SfuDescription,
 } from '@mentroo/shared';
 import { env } from './env';
+import { sampleServerTime } from './server-clock';
 import { accessToken } from './supabase';
+
+const pageQuery = (cursor?: string) => (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '');
+
+/** `?a=1&b=2` from the set values (empty when none are set). */
+const query = (params: Record<string, string | number | undefined>) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+};
 
 export class ApiError extends Error {
   constructor(
@@ -37,7 +52,9 @@ async function request<T>(
     payload = JSON.stringify(body);
     headers['content-type'] = 'application/json';
   }
+  const sentAt = Date.now();
   const res = await fetch(`${env.apiUrl}/v1${path}`, { method, headers, body: payload });
+  sampleServerTime(res.headers.get('x-server-time'), sentAt, Date.now());
   const text = await res.text();
   const json = text ? JSON.parse(text) : null;
   if (!res.ok)
@@ -50,13 +67,20 @@ async function request<T>(
 }
 
 export const api = {
+  deleteAccount: () => request('DELETE', '/me'),
   me: () => request<Me>('GET', '/me'),
   updateMe: (displayName: string) => request<Me>('PATCH', '/me', { displayName }),
 
-  boards: () => request<BoardSummary[]>('GET', '/boards'),
+  boards: (params: BoardListQuery = {}) =>
+    request<Page<BoardSummary>>('GET', `/boards${query(params)}`),
+  /** Every replay across your boards and the ones shared with you. */
+  replays: (cursor?: string) =>
+    request<Page<SessionListItem>>('GET', `/sessions${pageQuery(cursor)}`),
   createBoard: (title: string) => request<BoardSummary>('POST', '/boards', { title }),
   renameBoard: (id: string, title: string) => request('PATCH', `/boards/${id}`, { title }),
   archiveBoard: (id: string) => request('DELETE', `/boards/${id}`),
+  eraseBoard: (id: string) => request('DELETE', `/boards/${id}/forever`),
+  restoreBoard: (id: string) => request('POST', `/boards/${id}/restore`),
 
   quickBoard: () => request<Board>('POST', '/boards/quick', {}),
   board: (id: string) => request<Board>('GET', `/boards/${id}`),
@@ -70,7 +94,13 @@ export const api = {
   removeMember: (id: string, userId: string) =>
     request('DELETE', `/boards/${id}/members/${userId}`),
 
-  sessions: (boardId: string) => request<Session[]>('GET', `/boards/${boardId}/sessions`),
+  sessions: (boardId: string, cursor?: string) =>
+    request<Page<Session>>('GET', `/boards/${boardId}/sessions${pageQuery(cursor)}`),
+  replayUpdates: (id: string, after?: number) =>
+    request<ReplayUpdates>(
+      'GET',
+      `/sessions/${id}/updates${after === undefined ? '' : `?after=${after}`}`,
+    ),
   startSession: (boardId: string) => request<Session>('POST', `/boards/${boardId}/sessions`),
   endSession: (id: string) => request<Session>('POST', `/sessions/${id}/end`),
   replay: (id: string) => request<Replay>('GET', `/sessions/${id}/replay`),
@@ -106,11 +136,19 @@ export const api = {
     ) => request<{ answer: SfuDescription }>('POST', `/boards/${boardId}/media/push`, body),
     pull: (
       boardId: string,
-      body: { sessionId: string; remoteSessionId: string; trackNames: ('audio' | 'video')[] },
+      body: {
+        sessionId: string;
+        tracks: { remoteSessionId: string; trackName: 'audio' | 'video' }[];
+      },
     ) =>
       request<{
         offer: SfuDescription | null;
-        tracks: { trackName: string; mid: string | null; error: string | null }[];
+        tracks: {
+          remoteSessionId: string;
+          trackName: string;
+          mid: string | null;
+          error: string | null;
+        }[];
       }>('POST', `/boards/${boardId}/media/pull`, body),
     renegotiate: (boardId: string, body: { sessionId: string; answer: SfuDescription }) =>
       request('POST', `/boards/${boardId}/media/renegotiate`, body),

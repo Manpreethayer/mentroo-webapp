@@ -1,19 +1,7 @@
 import { z } from 'zod';
+import { LIMITS } from './constants';
 
-/* ---------------------------------------------------------------- limits */
-
-export const LIMITS = {
-  /** A session started by a guest (no account) ends after this. */
-  guestSessionMs: 60 * 60 * 1000,
-  /** A guest's board is deleted this long after it was made, unless they sign in. */
-  guestBoardTtlMs: 7 * 24 * 60 * 60 * 1000,
-  /** Free plan: saved boards per account. */
-  freeBoards: 3,
-  displayName: 40,
-  boardTitle: 80,
-  imageBytes: 10 * 1024 * 1024,
-  audioChunkBytes: 4 * 1024 * 1024,
-} as const;
+export { DOC, LIMITS } from './constants';
 
 /* ---------------------------------------------------------------- shared shapes */
 
@@ -45,6 +33,23 @@ export type Me = z.infer<typeof Me>;
 
 export const UpdateMeBody = z.object({ displayName: DisplayName });
 
+/* ---------------------------------------------------------------- pages */
+
+/**
+ * Lists come in pages. `cursor` is opaque: pass back the `nextCursor` of the last page; it's
+ * null when there's nothing more.
+ */
+export const PageQuery = z.object({
+  cursor: z.string().max(300).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+export const pageOf = <T extends z.ZodType>(item: T) =>
+  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
 /* ---------------------------------------------------------------- boards */
 
 export const BoardTitle = z.string().trim().min(1).max(LIMITS.boardTitle);
@@ -56,8 +61,25 @@ export const BoardSummary = z.object({
   savedAt: z.string(),
   lastSessionAt: z.string().nullable(),
   sessionCount: z.number().int(),
+  /** Everyone on the board, the owner included. */
+  memberCount: z.number().int(),
+  /** Who owns it: set for boards shared with you. */
+  ownerName: z.string().nullable(),
+  /** When it was deleted: set for deleted boards. */
+  deletedAt: z.string().nullable(),
 });
 export type BoardSummary = z.infer<typeof BoardSummary>;
+
+/** Which boards a list shows: yours, ones you were invited to, or ones you deleted. */
+export const BoardScope = z.enum(['owned', 'shared', 'deleted']);
+export type BoardScope = z.infer<typeof BoardScope>;
+
+export const BoardListQuery = PageQuery.extend({
+  scope: BoardScope.optional(),
+  /** Search by name. */
+  q: z.string().trim().max(80).optional(),
+});
+export type BoardListQuery = z.infer<typeof BoardListQuery>;
 
 /** Create a saved board, rename one, or save a quick board: all just need a title. */
 export const BoardTitleBody = z.object({ title: BoardTitle });
@@ -103,6 +125,10 @@ export const Session = z.object({
 });
 export type Session = z.infer<typeof Session>;
 
+/** A replay in the list of all your replays: the session and which board it was on. */
+export const SessionListItem = Session.extend({ boardTitle: z.string() });
+export type SessionListItem = z.infer<typeof SessionListItem>;
+
 export const AudioSegment = z.object({
   segment: z.number().int(),
   /** Milliseconds from the session start. */
@@ -117,11 +143,21 @@ export const Replay = z.object({
   session: Session,
   /** Base64 Yjs update: the board when the session began (empty for a fresh board). */
   startState: z.string(),
-  /** [msFromStart, base64 Yjs update] */
-  updates: z.array(z.tuple([z.number().int(), z.string()])),
   audio: z.array(AudioSegment),
 });
 export type Replay = z.infer<typeof Replay>;
+
+/** A session's changes, in order, a page at a time (an hour of drawing can be many MB). */
+export const ReplayUpdatesQuery = z.object({
+  /** The `next` of the previous page; omit for the first. */
+  after: z.coerce.number().int().min(0).optional(),
+});
+export const ReplayUpdates = z.object({
+  /** [msFromStart, base64 Yjs update] */
+  updates: z.array(z.tuple([z.number().int(), z.string()])),
+  next: z.number().int().nullable(),
+});
+export type ReplayUpdates = z.infer<typeof ReplayUpdates>;
 
 /* ---------------------------------------------------------------- media (Cloudflare SFU) */
 
@@ -141,17 +177,26 @@ export const PushBody = z.object({
 
 export const PullBody = z.object({
   sessionId: z.string().min(1).max(200),
-  /** The other participant's SFU session and the tracks to receive from it. */
-  remoteSessionId: z.string().min(1).max(200),
-  trackNames: z
-    .array(z.enum(['audio', 'video']))
+  /** The tracks to receive, from any number of people in the call (by their SFU session). */
+  tracks: z
+    .array(
+      z.object({
+        remoteSessionId: z.string().min(1).max(200),
+        trackName: z.enum(['audio', 'video']),
+      }),
+    )
     .min(1)
-    .max(2),
+    .max(50),
 });
 export const PullResult = z.object({
   offer: SfuDescription.nullable(),
   tracks: z.array(
-    z.object({ trackName: z.string(), mid: z.string().nullable(), error: z.string().nullable() }),
+    z.object({
+      remoteSessionId: z.string(),
+      trackName: z.string(),
+      mid: z.string().nullable(),
+      error: z.string().nullable(),
+    }),
   ),
 });
 
@@ -210,22 +255,27 @@ export const PEOPLE_CHANNEL = 'mentroo:people';
 export type PeopleSignal =
   | { boardId: string; action: 'mute'; userId: string | 'everyone' }
   | { boardId: string; action: 'remove'; userId: string }
-  | { boardId: string; action: 'settings'; everyoneCanDraw: boolean };
+  | { boardId: string; action: 'settings'; everyoneCanDraw: boolean }
+  /** The owner deleted the board: everyone on it is shown out. */
+  | { boardId: string; action: 'deleted' };
 
 /** Redis channel the API publishes session starts/ends on; the collab server relays them. */
 export const SESSION_CHANNEL = 'mentroo:sessions';
+
+/**
+ * Redis keys the collab servers keep fresh while someone is on a board that's being recorded.
+ * A session whose key has run out is abandoned, and the API ends it.
+ */
+export const LIVE = {
+  idleSeconds: 15 * 60,
+  key: (sessionId: string) => `mentroo:live:${sessionId}`,
+  /** When these marks began, so an emptied Redis isn't mistaken for empty boards. */
+  sinceKey: 'mentroo:live:since',
+} as const;
 export interface SessionSignal {
   boardId: string;
   event: CollabEvent;
 }
-
-/** The Yjs document layout every client and the server agree on. */
-export const DOC = {
-  /** Y.Map<elementId, ExcalidrawElement as JSON> */
-  elements: 'elements',
-  /** Y.Map<fileId, { mimeType, created }> — bytes are fetched from the API. */
-  files: 'files',
-} as const;
 
 /**
  * A person's colour, from their user id: the same formula Excalidraw uses for cursors,

@@ -3,6 +3,7 @@
 import type { Board, Presence } from '@mentroo/shared';
 import {
   Crown,
+  Eye,
   Link2,
   Mic,
   MicOff,
@@ -38,6 +39,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -46,9 +48,13 @@ import {
 } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
+import { batched } from '@/lib/batch';
+import type { PresenceSync } from '@/lib/presence';
 
 interface Person {
   id: string;
+  /** One of their tabs, to follow their view. */
+  clientId: number;
   name: string;
   color: string;
   owner: boolean;
@@ -62,15 +68,17 @@ function usePeople(awareness: Awareness | null): Person[] {
   const [people, setPeople] = useState<Person[]>([]);
   useEffect(() => {
     if (!awareness) return;
-    const update = () => {
+    let shown = '';
+    const read = () => {
       const byId = new Map<string, Person>();
-      awareness.getStates().forEach((raw) => {
+      awareness.getStates().forEach((raw, clientId) => {
         const s = raw as Partial<Presence>;
         if (!s.user) return;
         const prev = byId.get(s.user.id);
         const inCall = Boolean(s.media) || Boolean(prev?.inCall);
         byId.set(s.user.id, {
           id: s.user.id,
+          clientId: prev?.clientId ?? clientId,
           name: s.user.name,
           color: s.user.color,
           owner: s.user.owner,
@@ -79,15 +87,22 @@ function usePeople(awareness: Awareness | null): Person[] {
           camOn: s.media ? s.media.camOn : (prev?.camOn ?? false),
         });
       });
-      setPeople(
-        [...byId.values()].sort(
-          (a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name),
-        ),
+      const next = [...byId.values()].sort(
+        (a, b) => Number(b.owner) - Number(a.owner) || a.name.localeCompare(b.name),
       );
+      // Awareness changes with every pointer move; who's here rarely does.
+      const key = JSON.stringify(next);
+      if (key === shown) return;
+      shown = key;
+      setPeople(next);
     };
+    const update = batched(read, 200);
     awareness.on('change', update);
-    update();
-    return () => awareness.off('change', update);
+    read();
+    return () => {
+      awareness.off('change', update);
+      update.cancel();
+    };
   }, [awareness]);
   return people;
 }
@@ -98,12 +113,14 @@ export function PeoplePanel({
   board,
   meId,
   awareness,
+  presence,
   onBoardChange,
   onCopyInvite,
 }: {
   board: Board;
   meId: string;
   awareness: Awareness | null;
+  presence: PresenceSync | null;
   onBoardChange: (b: Board) => void;
   onCopyInvite: () => void;
 }) {
@@ -124,7 +141,7 @@ export function PeoplePanel({
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button variant="outline" className="h-9 gap-2 bg-card px-2 shadow-xs" aria-label="People">
+        <Button variant="outline" className="h-9 gap-2 px-2" aria-label="People">
           <AvatarGroup className="*:data-[slot=avatar]:ring-card">
             {people.slice(0, 3).map((p) => (
               <Avatar key={p.id} className="size-6">
@@ -145,7 +162,7 @@ export function PeoplePanel({
           <span className="hidden sm:inline">{people.length}</span>
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-full sm:max-w-sm">
+      <SheetContent side="right" className="w-full bg-card sm:max-w-sm">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <Users className="size-4" /> People on this board
@@ -242,6 +259,19 @@ export function PeoplePanel({
                   )}
                   {p.camOn ? <Video className="size-4" /> : <VideoOff className="size-4" />}
                 </span>
+              )}
+              {p.id !== meId && (
+                <SheetClose asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Follow ${p.name}`}
+                    title={`See what ${p.name} sees`}
+                    onClick={() => presence?.follow(p.clientId)}
+                  >
+                    <Eye />
+                  </Button>
+                </SheetClose>
               )}
               {isOwner && !p.owner && (
                 <DropdownMenu>

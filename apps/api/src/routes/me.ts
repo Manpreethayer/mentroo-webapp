@@ -1,7 +1,9 @@
-import { and, boards, eq, isNotNull, profiles } from '@mentroo/db';
+import { and, boardMembers, boards, eq, isNotNull, ne, profiles } from '@mentroo/db';
 import { Me, UpdateMeBody } from '@mentroo/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 import { currentUser, ensureProfile } from '../access';
+import { closeBoards } from '../cleanup';
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app.deps;
@@ -44,6 +46,40 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
         isGuest: user.isAnonymous,
         email: user.email,
       };
+    },
+  );
+
+  /**
+   * Delete the account. Sign-in stops working at once, as do the person's boards; the boards'
+   * contents and recordings are erased within a few minutes (cleanup.ts), however many there are.
+   */
+  app.delete(
+    '/me',
+    {
+      onRequest: app.authenticateGuest,
+      schema: { response: { 200: z.object({ ok: z.literal(true) }) } },
+    },
+    async (req) => {
+      const user = currentUser(req);
+      const owned = await db
+        .update(boards)
+        // Long past the time deleted boards can be restored, so the next cleanup takes them.
+        .set({ archivedAt: new Date(0) })
+        .where(eq(boards.ownerId, user.id))
+        .returning({ id: boards.id });
+      await closeBoards(
+        app.deps,
+        owned.map((b) => b.id),
+      );
+      await db
+        .delete(boardMembers)
+        .where(and(eq(boardMembers.userId, user.id), ne(boardMembers.role, 'owner')));
+      await db
+        .update(profiles)
+        .set({ displayName: 'Deleted user' })
+        .where(eq(profiles.id, user.id));
+      await app.deps.deleteSignIn(user.id);
+      return { ok: true as const };
     },
   );
 };
