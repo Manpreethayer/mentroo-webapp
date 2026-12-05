@@ -4,7 +4,16 @@ import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { Me } from '@mentroo/shared';
-import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, X } from 'lucide-react';
+import {
+  BookOpen,
+  CircleHelp,
+  Eraser,
+  History,
+  ImageDown,
+  LogIn,
+  PanelLeft,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useRef, useState } from 'react';
@@ -39,6 +48,7 @@ interface BoardActionProps {
   isOwner: boolean;
   excalidraw: ExcalidrawImperativeAPI | null;
   onSessions: () => void;
+  onReader: () => void;
 }
 
 interface BoardAction {
@@ -50,7 +60,14 @@ interface BoardAction {
 }
 
 /** What you can do with the board you're on, and the dialog Clear board needs. */
-function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: BoardActionProps) {
+function useBoardActions({
+  me,
+  boardId,
+  isOwner,
+  excalidraw,
+  onSessions,
+  onReader,
+}: BoardActionProps) {
   const router = useRouter();
   const [clearing, setClearing] = useState(false);
 
@@ -78,6 +95,7 @@ function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: Board
   };
 
   const actions: BoardAction[] = [
+    { key: 'reader', icon: <BookOpen />, label: 'PDFs and books', run: onReader },
     { key: 'sessions', icon: <History />, label: 'Recordings', run: onSessions },
     {
       key: 'export',

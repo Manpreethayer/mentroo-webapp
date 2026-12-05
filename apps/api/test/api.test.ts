@@ -24,8 +24,18 @@ describe.skipIf(!pg)('api', async () => {
   const signInsDeleted: string[] = [];
   const pulled: unknown[] = [];
   let failStorageFor = '';
+  /** What "arrived" in storage, by key: a fake upload. */
+  const uploaded = new Map<string, Buffer>();
   const storage = {
     put: async () => {},
+    uploadUrl: async (_b: string, key: string) => `http://files.test/${key}?put`,
+    peek: async (_b: string, key: string, first: number) => {
+      const body = uploaded.get(key);
+      return body ? { bytes: body.length, head: body.subarray(0, first) } : null;
+    },
+    delete: async (_b: string, key: string) => {
+      uploaded.delete(key);
+    },
     signedUrl: async () => 'http://files.test/x',
     deletePrefix: async (_bucket: string, prefix: string) => {
       if (failStorageFor && prefix.includes(failStorageFor)) throw new Error('storage down');
@@ -65,7 +75,8 @@ describe.skipIf(!pg)('api', async () => {
   const deps = { db, redis, storage, config };
 
   const as =
-    (token: string) => async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+    (token: string) =>
+    async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
       const res = await app.inject({
         method,
         url: `/v1${url}`,
@@ -123,7 +134,7 @@ describe.skipIf(!pg)('api', async () => {
     expect((await account()('DELETE', `/boards/${id}/forever`)).status).toBe(404);
     expect((await guest('DELETE', `/boards/${id}/forever`)).status).toBe(401);
     expect((await owner('DELETE', `/boards/${id}/forever`)).status).toBe(200);
-    expect(erased).toEqual([`boards/${id}/`, `boards/${id}/`]);
+    expect(erased).toEqual([`boards/${id}/`, `boards/${id}/`, `boards/${id}/`]);
     expect((await owner('POST', `/boards/${id}/restore`)).status).toBe(404);
   });
 
@@ -225,5 +236,63 @@ describe.skipIf(!pg)('api', async () => {
     await eraseOldBoards(deps);
     expect(await db.select().from(boards).where(eq(boards.id, mine.id))).toEqual([]);
     expect((await theirs.guest('GET', `/boards/${theirs.id}`)).status).toBe(200);
+  });
+
+  it('adds a PDF to a board: upload straight to storage, then checked', async () => {
+    const { owner, guest, id } = await boardWithGuest();
+    const pdf = Buffer.from('%PDF-1.7 a small book');
+    const keyOf = (url: string) => new URL(url).pathname.slice(1);
+
+    // Guests can't add one while the board is view-only.
+    const body = { name: 'Physics.pdf', bytes: pdf.length, pages: 12 };
+    await owner('PATCH', `/boards/${id}/settings`, { everyoneCanDraw: false });
+    expect((await guest('POST', `/boards/${id}/documents`, body)).status).toBe(403);
+
+    const { status, body: up } = await owner('POST', `/boards/${id}/documents`, body);
+    expect(status).toBe(200);
+    const ready = `/boards/${id}/documents/${up.document.id}/ready`;
+    // Nothing arrived yet; and nobody can read it until it's checked.
+    expect((await owner('POST', ready)).status).toBe(409);
+    expect((await guest('GET', `/boards/${id}/documents/${up.document.id}`)).status).toBe(404);
+
+    uploaded.set(keyOf(up.uploadUrl), pdf);
+    // Only the person uploading finishes it.
+    expect((await guest('POST', ready)).status).toBe(404);
+    expect((await owner('POST', ready)).body).toMatchObject({ name: 'Physics.pdf', pages: 12 });
+    const read = await guest('GET', `/boards/${id}/documents/${up.document.id}`);
+    expect(read.status).toBe(200);
+    expect(read.body.url).toBeTruthy();
+
+    // Not a PDF: refused, and removed.
+    const { body: fake } = await owner('POST', `/boards/${id}/documents`, body);
+    uploaded.set(keyOf(fake.uploadUrl), Buffer.from('<html>not a pdf</html>'));
+    expect((await owner('POST', `/boards/${id}/documents/${fake.document.id}/ready`)).status).toBe(
+      415,
+    );
+    expect(uploaded.has(keyOf(fake.uploadUrl))).toBe(false);
+
+    // Too big for the plan's limit: refused before any upload.
+    expect(
+      (await owner('POST', `/boards/${id}/documents`, { ...body, bytes: 200 * 1024 * 1024 }))
+        .status,
+    ).toBe(400);
+
+    // The guest can't remove the host's PDF; the host can.
+    const path = `/boards/${id}/documents/${up.document.id}`;
+    expect((await guest('DELETE', path)).status).toBe(403);
+    expect((await owner('DELETE', path)).status).toBe(200);
+    expect((await guest('GET', path)).status).toBe(404);
+    expect(uploaded.has(keyOf(up.uploadUrl))).toBe(false);
+  });
+
+  it('erases a board’s PDFs with the board', async () => {
+    const { owner, id } = await boardWithGuest();
+    await owner('DELETE', `/boards/${id}`);
+    await db
+      .update(boards)
+      .set({ archivedAt: new Date(0) })
+      .where(eq(boards.id, id));
+    await eraseOldBoards(deps);
+    expect(erased.filter((p) => p === `boards/${id}/`)).toHaveLength(3);
   });
 });

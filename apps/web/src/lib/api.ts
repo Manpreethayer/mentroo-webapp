@@ -1,7 +1,10 @@
 import type {
   Board,
+  BoardDocument,
   BoardListQuery,
   BoardSummary,
+  CreateDocumentBody,
+  DocumentUpload,
   IceServer,
   Me,
   Page,
@@ -119,6 +122,17 @@ export const api = {
       'GET',
       `/boards/${boardId}/files/${encodeURIComponent(fileId)}`,
     ),
+
+  documents: {
+    create: (boardId: string, body: CreateDocumentBody) =>
+      request<DocumentUpload>('POST', `/boards/${boardId}/documents`, body),
+    ready: (boardId: string, documentId: string) =>
+      request<BoardDocument>('POST', `/boards/${boardId}/documents/${documentId}/ready`),
+    url: (boardId: string, documentId: string) =>
+      request<{ url: string }>('GET', `/boards/${boardId}/documents/${documentId}`),
+    remove: (boardId: string, documentId: string) =>
+      request('DELETE', `/boards/${boardId}/documents/${documentId}`),
+  },
 
   media: {
     session: (boardId: string) =>

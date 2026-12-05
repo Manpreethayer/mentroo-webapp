@@ -29,7 +29,7 @@ interface Deps {
   db: Db;
   redis: Redis;
   storage: Storage;
-  config: Pick<Config, 'S3_BUCKET_FILES' | 'S3_BUCKET_RECORDINGS'>;
+  config: Pick<Config, 'S3_BUCKET_FILES' | 'S3_BUCKET_RECORDINGS' | 'S3_BUCKET_DOCUMENTS'>;
 }
 
 async function announceEnded(redis: Redis, ended: { id: string; boardId: string }[]) {
@@ -59,10 +59,11 @@ export async function closeBoards({ db, redis }: Pick<Deps, 'db' | 'redis'>, boa
     );
 }
 
-/** Erase a board for good: its files and recordings, then every row about it. */
+/** Erase a board for good: its files, PDFs and recordings, then every row about it. */
 export async function eraseBoard({ db, storage, config }: Deps, boardId: string) {
   await storage.deletePrefix(config.S3_BUCKET_FILES, `boards/${boardId}/`);
   await storage.deletePrefix(config.S3_BUCKET_RECORDINGS, `boards/${boardId}/`);
+  await storage.deletePrefix(config.S3_BUCKET_DOCUMENTS, `boards/${boardId}/`);
   await db.delete(boards).where(eq(boards.id, boardId));
 }
 

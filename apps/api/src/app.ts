@@ -16,6 +16,7 @@ import type { Config } from './config';
 import type { Invites } from './invite';
 import type { BoardMedia } from './media';
 import { boardRoutes } from './routes/boards';
+import { documentRoutes } from './routes/documents';
 import { fileRoutes } from './routes/files';
 import { meRoutes } from './routes/me';
 import { mediaRoutes } from './routes/media';
@@ -144,6 +145,7 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
       await v1.register(boardRoutes);
       await v1.register(sessionRoutes);
       await v1.register(fileRoutes);
+      await v1.register(documentRoutes);
       await v1.register(mediaRoutes);
     },
     { prefix: '/v1' },

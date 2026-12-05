@@ -118,6 +118,29 @@ export const boardFiles = pgTable(
 );
 
 /**
+ * PDFs (books, notes, papers) opened on a board. The browser uploads the file straight to
+ * storage with a signed URL; `ready` turns true once the API has checked what arrived. The
+ * board's Yjs doc lists the ready ones, with everyone's marks and bookmarks.
+ */
+export const boardDocuments = pgTable(
+  'board_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    key: text('key').notNull(),
+    bytes: integer('bytes').notNull(),
+    pages: integer('pages').notNull(),
+    ready: boolean('ready').notNull().default(false),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('board_documents_board_idx').on(t.boardId)],
+);
+
+/**
  * One session: from "Start session" to "End session". Replay = `start_state` plus every update
  * in `session_updates`, in order, alongside the audio in `session_audio`.
  */

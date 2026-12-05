@@ -66,6 +66,16 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   second; see `session-log.ts`). A session nobody has been on for 15 minutes ends by itself.
   Audio is recorded in the host's browser (their mic plus everyone they hear, mixed) and
   uploaded in 10 s chunks. Replay = start state + changes up to time _t_, in sync with the audio.
+- **Reading PDFs together.** Read opens a PDF beside the board or over it (always over it on
+  phones). The browser uploads the file straight to storage through a signed URL that only
+  accepts that size and type, and the API then checks it's a PDF (`routes/documents.ts`); the
+  bytes never pass through the API. PDF.js renders pages on demand, with its worker and data
+  served from our origin (`scripts/copy-assets.mjs`). The board's Yjs doc lists its PDFs and holds
+  everyone's highlights, pen marks and named bookmarks, in PDF points so they stay put at any
+  zoom; Ctrl/⌘+Z undoes your own. Your page is in presence, so Follow (and Present) turn pages
+  with whoever you follow, and the laser works on pages; the host's page is also written to the
+  doc, so recordings show what was being read. "Continue where I left off" is kept per browser.
+  A page, or a part of one with its marks, can be copied onto the board as an image.
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an
@@ -145,7 +155,10 @@ CLOUDFLARE_TURN_API_TOKEN=…
 - **Supabase:** email OTP with the template in `supabase/templates/otp.html`, anonymous sign-ins
   on (raise their hourly limit per address from 30: a school or office shares one), Turnstile on, `mailer_autoconfirm = false` (otherwise guests can attach any email without
   a code).
-- **S3:** two private buckets, `board-files` and `recordings`. Set `S3_*` without an endpoint.
+- **S3:** three private buckets, `board-files`, `recordings` and `documents`. Set `S3_*` without
+  an endpoint. Browsers upload PDFs to `documents` directly and read them with range requests,
+  so it needs CORS for the web origin: `PUT`, `GET` and `HEAD`, allowed headers `content-type`
+  and `range`, exposed headers `content-length`, `content-range` and `accept-ranges`.
 - **Cloudflare DNS:** point `api` and `collab` at the ALB as DNS-only (grey cloud).
 - **Secrets:** a long random `INVITE_SECRET` (changing it invalidates shared links).
 

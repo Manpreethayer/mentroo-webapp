@@ -2,7 +2,7 @@ import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/ty
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { BoardSync, nextSendDelay } from '../src/lib/board-sync';
+import { BoardSync, dataUrlToBlob, nextSendDelay } from '../src/lib/board-sync';
 import { pointerInterval } from '../src/lib/presence';
 import { sampleServerTime, serverNow } from '../src/lib/server-clock';
 
@@ -108,4 +108,16 @@ it('keeps pointer traffic bounded however many people are there', () => {
 it('tells the server time in whole milliseconds', () => {
   sampleServerTime(String(Date.now() + 5000), 1, 4);
   expect(Number.isInteger(serverNow())).toBe(true);
+});
+
+describe('board images', () => {
+  it('turn data: URLs into bytes without fetch (the CSP refuses fetching data: URLs)', async () => {
+    const png = dataUrlToBlob('data:image/png;base64,iVBORw0KGgo=');
+    expect(png.type).toBe('image/png');
+    expect([...new Uint8Array(await png.arrayBuffer())]).toEqual([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    const svg = dataUrlToBlob('data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E');
+    expect(await svg.text()).toBe('<svg></svg>');
+  });
 });

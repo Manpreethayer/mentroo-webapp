@@ -230,6 +230,10 @@ export interface Presence {
   follow?: number | null;
   /** The part of the board you can see, [minX, minY, maxX, maxY]; only while someone follows you. */
   view?: [number, number, number, number] | null;
+  /** The PDF page you're reading, so people following you turn to it too. */
+  reading?: { doc: string; page: number } | null;
+  /** Your pointer on a PDF page (PDF points), while you hold the laser there. */
+  readerLaser?: { doc: string; page: number; x: number; y: number } | null;
   /** Presenting (hosts only): everyone else follows your view; `slide` is 0-based. */
   presenting?: { slide: number; total: number } | null;
   /** `tracks` are what was published (pull all of them); `camOn`/`micOn` are the toggles. */
@@ -239,6 +243,73 @@ export interface Presence {
     camOn: boolean;
     micOn: boolean;
   } | null;
+}
+
+/* ------------------------------------------------------------------ PDF reader */
+
+export const DocumentName = z.string().trim().min(1).max(LIMITS.documentName);
+
+/** Start uploading a PDF: the API answers with where to put the bytes. */
+export const CreateDocumentBody = z.object({
+  name: DocumentName,
+  bytes: z.number().int().positive().max(LIMITS.documentBytes),
+  pages: z.number().int().positive().max(20_000),
+});
+export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
+
+export const BoardDocument = z.object({
+  id: Uuid,
+  name: z.string(),
+  bytes: z.number().int(),
+  pages: z.number().int(),
+  createdBy: Uuid,
+  createdAt: z.string(),
+});
+export type BoardDocument = z.infer<typeof BoardDocument>;
+
+export const DocumentUpload = z.object({ document: BoardDocument, uploadUrl: z.string() });
+export type DocumentUpload = z.infer<typeof DocumentUpload>;
+
+/** What the board's doc keeps about a PDF (DOC.documents). */
+export interface DocumentMeta {
+  name: string;
+  pages: number;
+  bytes: number;
+  addedBy: string;
+  created: number;
+}
+
+/**
+ * A mark on a PDF page, in PDF points (the page's own units, so it stays put at any zoom).
+ * `rects` for a highlight over text ([x, y, w, h] each); `points` for pen and marker strokes,
+ * flattened [x0, y0, x1, y1, …].
+ */
+export interface ReaderMark {
+  doc: string;
+  page: number;
+  kind: 'highlight' | 'pen' | 'marker';
+  color: string;
+  width?: number;
+  rects?: [number, number, number, number][];
+  points?: number[];
+  by: string;
+  at: number;
+}
+
+export interface ReaderBookmark {
+  doc: string;
+  page: number;
+  name: string;
+  by: string;
+  at: number;
+}
+
+/** A page being read; `open: false` when the reader is closed. */
+export interface ReaderPosition {
+  doc: string;
+  page: number;
+  open: boolean;
+  full?: boolean;
 }
 
 /** Stateless messages the collab server sends to everyone on a board. */

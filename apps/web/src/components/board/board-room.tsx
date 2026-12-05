@@ -19,7 +19,7 @@ import {
   type Me,
   type Presence,
 } from '@mentroo/shared';
-import { CloudCheck, CloudOff, CloudUpload, LoaderCircle } from 'lucide-react';
+import { BookOpen, CloudCheck, CloudOff, CloudUpload, LoaderCircle } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import type { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { LogoMark, Wordmark } from '@/components/logo';
+import { Reader, type ReaderLayout, useLeaderReading } from '@/components/reader/reader';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -70,6 +71,17 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   const [presence, setPresence] = useState<PresenceSync | null>(null);
   const presentation = usePresence(presence);
   const narrow = useNarrow();
+  // The board's own width: the reader beside it can leave it narrow on a wide screen.
+  const boardArea = useRef<HTMLDivElement>(null);
+  const [boardNarrow, setBoardNarrow] = useState(false);
+  useEffect(() => {
+    const el = boardArea.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBoardNarrow(el.clientWidth < 800));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const tight = narrow || boardNarrow;
   const isOwner = board.role === 'owner';
   const canDraw = isOwner || board.everyoneCanDraw;
 
@@ -304,6 +316,43 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
 
   const recorder = useSessionRecorder({ enabled: isOwner, session, call });
 
+  /* ---------------------------------------------------------------- the PDF reader */
+
+  const [reader, setReader] = useState<{ open: boolean; doc?: string | null }>({ open: false });
+  // Beside the board or full screen: as you last had it, in this browser.
+  const [readerLayout, setLayoutState] = useState<ReaderLayout>(() =>
+    typeof localStorage !== 'undefined' && localStorage.getItem(READER_LAYOUT) === 'full'
+      ? 'full'
+      : 'side',
+  );
+  const setReaderLayout = (layout: ReaderLayout) => {
+    setLayoutState(layout);
+    try {
+      localStorage.setItem(READER_LAYOUT, layout);
+    } catch {}
+  };
+  const leaderReading = useLeaderReading(awareness, presence);
+  // Following someone (or the host presenting) who opens a PDF opens it for you too; when they
+  // close it, it closes again, unless you opened it yourself.
+  const openedByLeader = useRef(false);
+  const leading = Boolean(leaderReading);
+  useEffect(() => {
+    if (leading) {
+      setReader((r) => {
+        if (r.open) return r;
+        openedByLeader.current = true;
+        return { open: true };
+      });
+    } else if (openedByLeader.current) {
+      openedByLeader.current = false;
+      setReader({ open: false });
+    }
+  }, [leading]);
+  const toggleReader = () => {
+    openedByLeader.current = false;
+    setReader((r) => ({ open: !r.open }));
+  };
+
   async function startSession() {
     try {
       const l = await api.startSession(board.id);
@@ -361,6 +410,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     isOwner,
     excalidraw: excalidrawReady ? excalidraw : null,
     onSessions: () => setPanel(true),
+    onReader: toggleReader,
   };
   const menu = <BoardSheet {...boardActions} />;
 
@@ -375,6 +425,20 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
         onBoardChange={setBoard}
         onCopyInvite={copyInvite}
       />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant={reader.open ? 'secondary' : 'outline'}
+            size={tight ? 'icon' : 'default'}
+            className="rounded-lg"
+            aria-pressed={reader.open}
+            onClick={toggleReader}
+          >
+            <BookOpen /> <span className={cn(tight && 'sr-only')}>Read</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Open a PDF and read it together</TooltipContent>
+      </Tooltip>
       {isOwner && <PresentButton presence={presence} snapshot={presentation} />}
       <SessionControls
         session={session}
@@ -418,82 +482,189 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
       {isOwner && !me.isGuest && !board.saved && (
         <ClaimBanner boardId={board.id} onClaimed={setBoard} />
       )}
-      <div className="relative min-h-0 flex-1">
-        {!synced && !localReady && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70">
-            <Spinner className="size-6" />
-          </div>
+      <div className="relative flex min-h-0 flex-1">
+        <div ref={boardArea} className="relative min-w-0 flex-1">
+          {!synced && !localReady && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70">
+              <Spinner className="size-6" />
+            </div>
+          )}
+          <Excalidraw
+            excalidrawAPI={setExcalidraw}
+            theme={dark ? 'dark' : 'light'}
+            viewModeEnabled={!canDraw}
+            isCollaborating
+            onChange={(elements, _state, files) => syncRef.current?.onLocalChange(elements, files)}
+            onPointerUpdate={({ pointer, button }) =>
+              presence?.pointer({ x: pointer.x, y: pointer.y, tool: pointer.tool }, button)
+            }
+            UIOptions={{
+              canvasActions: {
+                loadScene: false,
+                saveToActiveFile: false,
+                export: false,
+                saveAsImage: true,
+              },
+              tools: { image: true },
+            }}
+            validateEmbeddable={EMBED_SITES}
+            // Exported images and files are named after the board, not "Untitled".
+            name={boardName}
+            renderTopRightUI={(isMobile) => (isMobile || tight ? null : controls)}
+          >
+            <BoardBrand
+              title={boardName}
+              home={home}
+              menu={(trigger) => <BoardMenu {...boardActions}>{trigger}</BoardMenu>}
+            />
+            <ToolDock
+              excalidraw={excalidrawReady ? excalidraw : null}
+              canDraw={canDraw}
+              dark={dark}
+            />
+            <DesktopMenu>{menu}</DesktopMenu>
+            <SecondRowControls narrow={tight} home={home} menu={menu}>
+              {controls}
+            </SecondRowControls>
+            <WelcomeScreen>
+              <WelcomeScreen.Center>
+                <WelcomeScreen.Center.Logo>
+                  <span className="flex items-center gap-2.5 text-foreground">
+                    <LogoMark className="size-10" />
+                    <Wordmark className="text-3xl" />
+                  </span>
+                </WelcomeScreen.Center.Logo>
+                <WelcomeScreen.Center.Heading>{boardName}</WelcomeScreen.Center.Heading>
+                <WelcomeScreen.Center.Menu>
+                  <WelcomeScreen.Center.MenuItemHelp />
+                </WelcomeScreen.Center.Menu>
+              </WelcomeScreen.Center>
+            </WelcomeScreen>
+          </Excalidraw>
+          {call && (
+            <CallDock
+              call={call}
+              recording={Boolean(session)}
+              presenting={Boolean(presentation.presenting || presentation.presenter)}
+            />
+          )}
+          <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
+          {panel && (
+            <SessionsPanel
+              boardId={board.id}
+              isGuestOwner={me.isGuest && isOwner}
+              canRecord={isOwner}
+              onClose={() => setPanel(false)}
+            />
+          )}
+          {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
+        </div>
+        {reader.open && doc && (
+          <ReaderPane
+            full={readerLayout === 'full' || narrow}
+            onResize={() => excalidraw?.refresh()}
+          >
+            <Reader
+              boardId={board.id}
+              doc={doc}
+              meId={me.id}
+              isOwner={isOwner}
+              canDraw={canDraw}
+              awareness={awareness}
+              presence={presence}
+              excalidraw={excalidrawReady ? excalidraw : null}
+              layout={narrow ? 'full' : readerLayout}
+              mobile={narrow}
+              leader={leaderReading}
+              initialDocument={reader.doc}
+              onLayout={setReaderLayout}
+              onClose={() => {
+                openedByLeader.current = false;
+                // Closing it while following someone who reads: stop following.
+                if (leaderReading) presence?.follow(null);
+                setReader({ open: false });
+              }}
+            />
+          </ReaderPane>
         )}
-        <Excalidraw
-          excalidrawAPI={setExcalidraw}
-          theme={dark ? 'dark' : 'light'}
-          viewModeEnabled={!canDraw}
-          isCollaborating
-          onChange={(elements, _state, files) => syncRef.current?.onLocalChange(elements, files)}
-          onPointerUpdate={({ pointer, button }) =>
-            presence?.pointer({ x: pointer.x, y: pointer.y, tool: pointer.tool }, button)
-          }
-          UIOptions={{
-            canvasActions: {
-              loadScene: false,
-              saveToActiveFile: false,
-              export: false,
-              saveAsImage: true,
-            },
-            tools: { image: true },
-          }}
-          validateEmbeddable={EMBED_SITES}
-          // Exported images and files are named after the board, not "Untitled".
-          name={boardName}
-          renderTopRightUI={(isMobile) => (isMobile || narrow ? null : controls)}
-        >
-          <BoardBrand
-            title={boardName}
-            home={home}
-            menu={(trigger) => <BoardMenu {...boardActions}>{trigger}</BoardMenu>}
-          />
-          <ToolDock
-            excalidraw={excalidrawReady ? excalidraw : null}
-            canDraw={canDraw}
-            dark={dark}
-          />
-          <DesktopMenu>{menu}</DesktopMenu>
-          <SecondRowControls narrow={narrow} home={home} menu={menu}>
-            {controls}
-          </SecondRowControls>
-          <WelcomeScreen>
-            <WelcomeScreen.Center>
-              <WelcomeScreen.Center.Logo>
-                <span className="flex items-center gap-2.5 text-foreground">
-                  <LogoMark className="size-10" />
-                  <Wordmark className="text-3xl" />
-                </span>
-              </WelcomeScreen.Center.Logo>
-              <WelcomeScreen.Center.Heading>{boardName}</WelcomeScreen.Center.Heading>
-              <WelcomeScreen.Center.Menu>
-                <WelcomeScreen.Center.MenuItemHelp />
-              </WelcomeScreen.Center.Menu>
-            </WelcomeScreen.Center>
-          </WelcomeScreen>
-        </Excalidraw>
-        {call && (
-          <CallDock
-            call={call}
-            recording={Boolean(session)}
-            presenting={Boolean(presentation.presenting || presentation.presenter)}
-          />
-        )}
-        <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
-        {panel && (
-          <SessionsPanel
-            boardId={board.id}
-            isGuestOwner={me.isGuest && isOwner}
-            canRecord={isOwner}
-            onClose={() => setPanel(false)}
-          />
-        )}
-        {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
       </div>
+    </div>
+  );
+}
+
+const READER_WIDTH = 'mentroo:reader-width';
+const READER_LAYOUT = 'mentroo:reader-layout';
+
+/**
+ * Where the reader sits: beside the board, as wide as you drag it (kept in this browser), or
+ * over the whole board.
+ */
+function ReaderPane({
+  full,
+  onResize,
+  children,
+}: {
+  full: boolean;
+  onResize: () => void;
+  children: React.ReactNode;
+}) {
+  const [width, setWidth] = useState(() => {
+    const saved = Number(
+      typeof localStorage === 'undefined' ? 0 : localStorage.getItem(READER_WIDTH),
+    );
+    return saved > 0 ? saved : Math.round(window.innerWidth * 0.46);
+  });
+  const clamp = (w: number) => Math.max(360, Math.min(window.innerWidth - 360, w));
+  const shown = clamp(width);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the board re-measures after a resize
+  useEffect(() => {
+    const t = setTimeout(onResize, 50);
+    return () => clearTimeout(t);
+  }, [shown, full]);
+
+  // One element either way, so switching keeps the reader as it is (page, zoom, tool).
+  return (
+    <div
+      className={
+        full
+          ? 'absolute inset-0 z-30'
+          : 'relative z-10 shrink-0 border-l shadow-[-4px_0_12px_-8px_rgb(0_0_0/0.25)]'
+      }
+      style={full ? undefined : { width: shown }}
+    >
+      {/* biome-ignore lint/a11y/useSemanticElements: a draggable divider, not a horizontal rule */}
+      <div
+        hidden={full}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the reader"
+        aria-valuenow={shown}
+        tabIndex={0}
+        className="absolute inset-y-0 -left-1.5 z-20 w-3 cursor-col-resize after:absolute after:inset-y-0 after:left-1.5 after:w-px after:bg-transparent after:transition-colors hover:after:bg-brand focus-visible:after:bg-brand"
+        onKeyDown={(e) => {
+          const d = e.key === 'ArrowLeft' ? 32 : e.key === 'ArrowRight' ? -32 : 0;
+          if (!d) return;
+          e.preventDefault();
+          setWidth((w) => clamp(w + d));
+        }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const startX = e.clientX;
+          const startW = shown;
+          const move = (ev: PointerEvent) => setWidth(clamp(startW + startX - ev.clientX));
+          const up = (ev: PointerEvent) => {
+            const w = clamp(startW + startX - ev.clientX);
+            try {
+              localStorage.setItem(READER_WIDTH, String(w));
+            } catch {}
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+          };
+          window.addEventListener('pointermove', move);
+          window.addEventListener('pointerup', up);
+        }}
+      />
+      {children}
     </div>
   );
 }

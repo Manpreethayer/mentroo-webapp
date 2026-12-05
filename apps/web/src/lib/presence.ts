@@ -221,6 +221,11 @@ export class PresenceSync {
       this.setUserToFollow(presenter);
   }
 
+  /** Whose view I'm following (their awareness client id), if anyone's. */
+  get followingId() {
+    return this.following;
+  }
+
   /** Follow someone's view (or stop, with null): the People panel's "Follow". */
   follow(clientId: number | null) {
     this.setUserToFollow(clientId);

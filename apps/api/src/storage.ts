@@ -1,6 +1,8 @@
 import {
+  DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -16,6 +18,17 @@ export interface Storage {
   put(bucket: string, key: string, body: Uint8Array, contentType: string): Promise<void>;
   signedUrl(bucket: string, key: string, expiresInSeconds?: number): Promise<string>;
   deletePrefix(bucket: string, prefix: string): Promise<void>;
+  /** A URL a browser can PUT exactly `bytes` bytes of `contentType` to, for a while. */
+  uploadUrl(
+    bucket: string,
+    key: string,
+    contentType: string,
+    bytes: number,
+    expiresInSeconds?: number,
+  ): Promise<string>;
+  /** The object's size and first bytes, or null if there's nothing there. */
+  peek(bucket: string, key: string, first: number): Promise<{ bytes: number; head: Buffer } | null>;
+  delete(bucket: string, key: string): Promise<void>;
 }
 
 export function createStorage(config: Config): Storage {
@@ -58,6 +71,40 @@ export function createStorage(config: Config): Storage {
           expiresIn,
         },
       );
+    },
+    uploadUrl(bucket, key, contentType, bytes, expiresIn = 3600) {
+      return getSignedUrl(
+        client,
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: contentType,
+          ContentLength: bytes,
+        }),
+        // Signed, so storage refuses anything but this size and type.
+        {
+          expiresIn,
+          signableHeaders: new Set(['content-type', 'content-length']),
+        },
+      );
+    },
+    async peek(bucket, key, first) {
+      try {
+        const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+        const res = await client.send(
+          new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${first - 1}` }),
+        );
+        const bytes = (await res.Body?.transformToByteArray()) ?? new Uint8Array();
+        return { bytes: head.ContentLength ?? 0, head: Buffer.from(bytes) };
+      } catch (err) {
+        const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata
+          ?.httpStatusCode;
+        if (status === 404 || (err as Error).name === 'NotFound') return null;
+        throw err;
+      }
+    },
+    async delete(bucket, key) {
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
     async deletePrefix(bucket, prefix) {
       let token: string | undefined;

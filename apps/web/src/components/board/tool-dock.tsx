@@ -643,6 +643,9 @@ export function ToolDock({
 
 function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Below ~1180px of board the dock would cover Excalidraw's undo/redo (bottom left). The
+  // board's width, not the window's: the reader beside it can make it narrow.
+  const [wide, setWide] = useState(true);
   // Tell the page where the dock is, so the style panel and the call stay clear of it.
   useEffect(() => {
     const el = ref.current;
@@ -656,6 +659,7 @@ function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode
       root.style.setProperty('--board-top', `${Math.round(board)}px`);
       root.style.setProperty('--dock-left', `${Math.round(r.left)}px`);
       root.style.setProperty('--dock-right', `${Math.round(window.innerWidth - r.right)}px`);
+      setWide((el.offsetParent?.clientWidth ?? window.innerWidth) >= 1180);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -678,9 +682,8 @@ function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode
         mobile
           ? // Tool buttons a little smaller on phones, so the whole dock fits a 375px screen.
             'bottom-16 h-12 max-w-[calc(100vw-1rem)] gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&>button]:size-8'
-          : // Below ~1180px the dock would cover Excalidraw's undo/redo (bottom left), so it
-            // sits just above that row instead.
-            'bottom-16 h-14 gap-1 min-[1180px]:bottom-3',
+          : // On a narrow board it sits just above the undo/redo row.
+            cn('h-14 gap-1', wide ? 'bottom-3' : 'bottom-16'),
       )}
     >
       {children}
@@ -775,7 +778,7 @@ function Divider() {
 }
 
 /** A laser pen in the dock's outline style; the tip lights red while the laser is on. */
-function LaserIcon({ on }: { on: boolean }) {
+export function LaserIcon({ on }: { on: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"

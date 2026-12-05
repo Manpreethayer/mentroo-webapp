@@ -19,7 +19,8 @@ const turnstile = 'https://challenges.cloudflare.com';
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline' ${turnstile}${dev ? " 'unsafe-eval'" : ''}`,
+  // wasm: the PDF reader decodes some scanned images with WebAssembly.
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${turnstile}${dev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",

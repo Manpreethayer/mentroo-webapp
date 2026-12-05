@@ -17,6 +17,10 @@ export const LIMITS = {
   boardTitle: 80,
   imageBytes: 10 * 1024 * 1024,
   audioChunkBytes: 4 * 1024 * 1024,
+  /** A PDF opened on a board. Large textbooks with scans fit; whole libraries don't. */
+  documentBytes: 100 * 1024 * 1024,
+  documentsPerBoard: 30,
+  documentName: 120,
 } as const;
 
 /** The Yjs document layout every client and the server agree on. */
@@ -25,4 +29,15 @@ export const DOC = {
   elements: 'elements',
   /** Y.Map<fileId, { mimeType, created }> — bytes are fetched from the API. */
   files: 'files',
+  /** Y.Map<documentId, DocumentMeta>: PDFs on the board (bytes are fetched from the API). */
+  documents: 'documents',
+  /** Y.Map<markId, ReaderMark>: highlights and pen marks on PDF pages, everyone's. */
+  marks: 'marks',
+  /** Y.Map<bookmarkId, ReaderBookmark>: named pages, shared by everyone on the board. */
+  bookmarks: 'bookmarks',
+  /**
+   * Y.Map<'host', ReaderPosition>: the page the host is reading. Kept in the doc (not only in
+   * presence) so a recording shows the reading too.
+   */
+  reading: 'reading',
 } as const;

@@ -11,6 +11,8 @@ import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { LogoMark } from '@/components/logo';
+import { type ReplayReading, readingAt, sameReading } from '@/components/reader/reading';
+import { ReplayReader } from '@/components/reader/replay-reader';
 import { Button } from '@/components/ui/button';
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Slider } from '@/components/ui/slider';
@@ -74,6 +76,8 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
   const [data, setData] = useState<Replay | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [excalidraw, setExcalidraw] = useState<ExcalidrawImperativeAPI | null>(null);
+  // The PDF the host was reading at this moment, if any.
+  const [reading, setReading] = useState<ReplayReading | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [audioReady, setAudioReady] = useState(false);
   const [t, setT] = useState(0);
@@ -189,6 +193,8 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
         (a, b) => ((a.index ?? '') < (b.index ?? '') ? -1 : 1),
       );
       excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
+      const now = readingAt(doc);
+      setReading((was) => (sameReading(was, now) ? was : now));
       const files = doc.getMap<FileMeta>(DOC.files);
       for (const el of elements) {
         if (el.type !== 'image' || !el.fileId || loadedFiles.current.has(el.fileId)) continue;
@@ -383,21 +389,32 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
           {data && !data.session.hasAudio && <span>No audio was recorded</span>}
         </span>
       </header>
-      <div className="relative min-h-0 flex-1">
-        {(!data || !audioReady) && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70">
-            <Spinner className="size-6" />
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {(!data || !audioReady) && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/70">
+              <Spinner className="size-6" />
+            </div>
+          )}
+          <Excalidraw
+            excalidrawAPI={setExcalidraw}
+            theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
+            viewModeEnabled
+            zenModeEnabled
+            UIOptions={{
+              canvasActions: { export: false, loadScene: false, saveToActiveFile: false },
+            }}
+          />
+        </div>
+        {reading && (
+          <div
+            className={
+              reading.full ? 'absolute inset-0 z-10' : 'w-[46%] min-w-80 shrink-0 border-l'
+            }
+          >
+            <ReplayReader boardId={boardId} reading={reading} />
           </div>
         )}
-        <Excalidraw
-          excalidrawAPI={setExcalidraw}
-          theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
-          viewModeEnabled
-          zenModeEnabled
-          UIOptions={{
-            canvasActions: { export: false, loadScene: false, saveToActiveFile: false },
-          }}
-        />
       </div>
       <footer className="flex items-center gap-4 border-t bg-card px-4 py-3">
         <Button

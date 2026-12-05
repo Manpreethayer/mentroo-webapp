@@ -25,6 +25,8 @@ const Env = z.object({
   S3_FORCE_PATH_STYLE: bool,
   S3_BUCKET_FILES: z.string().default('board-files'),
   S3_BUCKET_RECORDINGS: z.string().default('recordings'),
+  /** PDFs. Browsers upload to it directly, so hosted buckets need CORS (see the README). */
+  S3_BUCKET_DOCUMENTS: z.string().default('documents'),
 
   CLOUDFLARE_SFU_APP_ID: z.string().optional(),
   CLOUDFLARE_SFU_APP_SECRET: z.string().optional(),

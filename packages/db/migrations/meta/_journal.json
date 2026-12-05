@@ -43,6 +43,13 @@
       "when": 1796401154427,
       "tag": "0005_cleanup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796447416358,
+      "tag": "0006_board_documents",
+      "breakpoints": true
     }
   ]
 }

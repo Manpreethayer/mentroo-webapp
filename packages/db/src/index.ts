@@ -7,6 +7,7 @@ import * as schema from './schema';
 export {
   and,
   asc,
+  count,
   desc,
   eq,
   gt,

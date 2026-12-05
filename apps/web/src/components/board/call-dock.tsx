@@ -195,7 +195,8 @@ export function CallDock({
       ref={panel}
       style={inCall ? placeAt(corner) : undefined}
       className={cn(
-        'pointer-events-none absolute z-10 flex flex-col gap-2 transition-[left,right]',
+        // Above the reader, when it covers the board.
+        'pointer-events-none absolute z-40 flex flex-col gap-2 transition-[left,right]',
         inCall
           ? [
               '[--call-top:7rem] min-[800px]:[--call-top:4.25rem]',

@@ -532,3 +532,109 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------------ PDF reader */
+
+/* PDF.js's text layer: invisible text over the page picture, for selecting and search
+   (after pdfjs-dist/web/pdf_viewer.css). */
+.reader-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: transparent;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.reader-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.reader-page .textLayer > :not(.markedContent),
+.reader-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.reader-page .textLayer .markedContent {
+  display: contents;
+}
+.reader-page .textLayer ::selection {
+  background: color-mix(in srgb, var(--brand) 45%, transparent);
+  color: transparent;
+}
+.reader-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+/* The highlighter: selections show in the ink they'll leave. */
+.reader-highlighting .textLayer ::selection {
+  background: rgb(250 204 21 / 0.45);
+}
+.reader-page.reader-page .reader-highlighting .textLayer span {
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='%2315181e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 11-6 6v3h9l3-3'/%3E%3Cpath d='m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4'/%3E%3C/svg%3E")
+    3 19,
+    text;
+}
+.reader-page .textLayer mark.search-hit {
+  color: transparent;
+  background: color-mix(in srgb, var(--highlight) 60%, transparent);
+  border-radius: 2px;
+}
+.reader-eraser {
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='8' fill='white' fill-opacity='.6' stroke='%2315181e' stroke-width='1.5'/%3E%3C/svg%3E")
+    10 10,
+    crosshair;
+}
+.reader-laser {
+  filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px rgb(255 59 59 / 0.7));
+  transition:
+    cx 60ms linear,
+    cy 60ms linear;
+}
+
+/* Turning a page: a short slide in from the side you're going to. */
+@keyframes reader-turn-next {
+  from {
+    opacity: 0.2;
+    transform: translateX(28px);
+  }
+}
+@keyframes reader-turn-prev {
+  from {
+    opacity: 0.2;
+    transform: translateX(-28px);
+  }
+}
+.reader-turn-next {
+  animation: reader-turn-next 180ms ease-out;
+}
+.reader-turn-prev {
+  animation: reader-turn-prev 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-turn-next,
+  .reader-turn-prev {
+    animation: none;
+  }
+}
