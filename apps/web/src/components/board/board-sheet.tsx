@@ -4,16 +4,7 @@ import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { Me } from '@mentroo/shared';
-import {
-  BookOpen,
-  CircleHelp,
-  Eraser,
-  History,
-  ImageDown,
-  LogIn,
-  PanelLeft,
-  X,
-} from 'lucide-react';
+import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useRef, useState } from 'react';
@@ -48,7 +39,6 @@ interface BoardActionProps {
   isOwner: boolean;
   excalidraw: ExcalidrawImperativeAPI | null;
   onSessions: () => void;
-  onReader: () => void;
 }
 
 interface BoardAction {
@@ -60,14 +50,7 @@ interface BoardAction {
 }
 
 /** What you can do with the board you're on, and the dialog Clear board needs. */
-function useBoardActions({
-  me,
-  boardId,
-  isOwner,
-  excalidraw,
-  onSessions,
-  onReader,
-}: BoardActionProps) {
+function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: BoardActionProps) {
   const router = useRouter();
   const [clearing, setClearing] = useState(false);
 
@@ -95,12 +78,11 @@ function useBoardActions({
   };
 
   const actions: BoardAction[] = [
-    { key: 'reader', icon: <BookOpen />, label: 'PDFs and books', run: onReader },
     { key: 'sessions', icon: <History />, label: 'Recordings', run: onSessions },
     {
       key: 'export',
       icon: <ImageDown />,
-      label: 'Export image',
+      label: 'Export',
       run: () => openDialog('imageExport'),
     },
     // Only the host can wipe the board.
@@ -109,7 +91,7 @@ function useBoardActions({
           {
             key: 'clear',
             icon: <Eraser />,
-            label: 'Clear board',
+            label: 'Clear',
             run: () => setClearing(true),
             destructive: true,
           },
@@ -118,7 +100,7 @@ function useBoardActions({
     {
       key: 'help',
       icon: <CircleHelp />,
-      label: 'Shortcuts and help',
+      label: 'Help',
       run: () => openDialog('help'),
     },
     ...(me.isGuest && isOwner
@@ -126,7 +108,7 @@ function useBoardActions({
           {
             key: 'sign-in',
             icon: <LogIn />,
-            label: 'Sign in to keep this board',
+            label: 'Sign in',
             run: () => router.push(`/login?next=${encodeURIComponent(`/b/${boardId}`)}`),
           },
         ]

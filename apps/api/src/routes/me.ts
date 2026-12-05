@@ -1,9 +1,20 @@
-import { and, boardMembers, boards, eq, isNotNull, ne, notebooks, profiles } from '@mentroo/db';
+import {
+  and,
+  boardMembers,
+  boards,
+  bookNotebooks,
+  books,
+  eq,
+  isNotNull,
+  ne,
+  profiles,
+} from '@mentroo/db';
 import { Me, UpdateMeBody } from '@mentroo/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { currentUser, ensureProfile } from '../access';
 import { closeBoards } from '../cleanup';
+import { deleteBooks } from './books';
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app.deps;
@@ -74,8 +85,9 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       await db
         .delete(boardMembers)
         .where(and(eq(boardMembers.userId, user.id), ne(boardMembers.role, 'owner')));
-      // Their private notes and flashcards on other people's boards.
-      await db.delete(notebooks).where(eq(notebooks.userId, user.id));
+      // Their library, and their private notes and flashcards on other people's books.
+      await deleteBooks(app.deps, await db.select().from(books).where(eq(books.ownerId, user.id)));
+      await db.delete(bookNotebooks).where(eq(bookNotebooks.userId, user.id));
       await db
         .update(profiles)
         .set({ displayName: 'Deleted user' })

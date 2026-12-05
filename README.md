@@ -66,23 +66,34 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   second; see `session-log.ts`). A session nobody has been on for 15 minutes ends by itself.
   Audio is recorded in the host's browser (their mic plus everyone they hear, mixed) and
   uploaded in 10 s chunks. Replay = start state + changes up to time _t_, in sync with the audio.
-- **Reading PDFs together.** Read opens a PDF beside the board or over it (always over it on
-  phones). The browser uploads the file straight to storage through a signed URL that only
-  accepts that size and type, and the API then checks it's a PDF (`routes/documents.ts`); the
-  bytes never pass through the API. PDF.js renders pages on demand, with its worker and data
-  served from our origin (`scripts/copy-assets.mjs`). The board's Yjs doc lists its PDFs and holds
-  everyone's highlights, pen marks and named bookmarks, in PDF points so they stay put at any
-  zoom; Ctrl/⌘+Z undoes your own. Your page is in presence, so Follow (and Present) turn pages
-  with whoever you follow, and the laser works on pages; the host's page is also written to the
-  doc, so recordings show what was being read. "Continue where I left off" is kept per browser.
-  A page, or a part of one with its marks, can be copied onto the board as an image.
-- **Your notebook.** Next to the board's shared doc, each person has a private Yjs doc on each
-  board, named `<boardId>.<userId>` (`notebooks` table): their own marks, how far they've read
-  each PDF, and their flashcards. Only they can open it (the collab server checks the name
-  against their sign-in), it's writable even on a view-only board, it isn't recorded, and it
-  syncs across their devices. In the reader, new marks go to everyone or only you; click a
-  highlight to add a note or make a flashcard. Notes list and export as Markdown. Flashcards use
-  a simple Leitner schedule (`lib/flashcards.ts`).
+- **Books.** Books (PDFs) belong to people, not boards: Books in the sidebar is your library,
+  and a book opens on its own page (`/read/<id>`). The browser uploads the file straight to
+  storage through a signed URL that only accepts that size and type, and the API then checks
+  it's a PDF (`routes/books.ts`); the bytes never pass through the API. The browser also draws
+  page one as the cover. Books go up to 500 MB, libraries to 10 GB. PDF.js renders pages on
+  demand, with its worker and data served from our origin (`scripts/copy-assets.mjs`). Big books
+  stay fast: only the pages near the screen are drawn, and the thumbnails are virtualized; the
+  reader fetches just the parts of the file it needs (range requests); a book's link stays the
+  same for hours and uploads are marked immutable, so reopening one reuses the browser's copy;
+  at most two books stay open, and pages off screen give their memory back.
+- **Reading together.** A book is read together in its own reading room, not on a drawing
+  board: "Read together" makes one per book (a `boards` row with `kind = 'reading'`, linked in
+  `board_books`), so it gets a board's people, invite link, call, view-only switch and recording,
+  with the book full screen instead of a canvas. Everyone in the room may read the book
+  (`bookReadableBy` in `@mentroo/db`, used by the API and the collab server). The room's Yjs doc
+  holds shared highlights, pen marks and named bookmarks, in PDF points so they stay put at any
+  zoom. Your page is in presence: Follow someone in People and your page turns with theirs, and
+  when the host leads, everyone follows (`lib/room-follow.ts`); the laser works on pages. The
+  host's page is also written to the doc, so recordings show what was being read. Rooms don't
+  appear on the Boards pages; people invited to one find it on Books, under Shared with me.
+- **Recent.** The sidebar lists the boards and books you opened lately, labelled, newest first,
+  up to 50 (`routes/recents.ts`); the Boards and Books pages have the rest.
+- **Your notebook.** Each person has a private Yjs doc per book, named `<bookId>.<userId>`
+  (`book_notebooks`): their own marks and notes, progress, flashcards and bookmarks, the same
+  alone or on any board. Only they can open it, only while they can read the book; it's
+  writable even on a view-only board, isn't recorded, and syncs across their devices. The
+  library list reads progress and cards due from it on the server (`notebook-summary.ts`).
+  Flashcards use a simple Leitner schedule (`lib/flashcards.ts`).
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an
@@ -162,10 +173,11 @@ CLOUDFLARE_TURN_API_TOKEN=…
 - **Supabase:** email OTP with the template in `supabase/templates/otp.html`, anonymous sign-ins
   on (raise their hourly limit per address from 30: a school or office shares one), Turnstile on, `mailer_autoconfirm = false` (otherwise guests can attach any email without
   a code).
-- **S3:** three private buckets, `board-files`, `recordings` and `documents`. Set `S3_*` without
-  an endpoint. Browsers upload PDFs to `documents` directly and read them with range requests,
-  so it needs CORS for the web origin: `PUT`, `GET` and `HEAD`, allowed headers `content-type`
-  and `range`, exposed headers `content-length`, `content-range` and `accept-ranges`.
+- **S3:** three private buckets, `board-files` (board images and book covers), `recordings` and
+  `documents` (books). Set `S3_*` without an endpoint. Browsers upload books to `documents`
+  directly and read them with range requests,
+  so it needs CORS for the web origin: `PUT`, `GET` and `HEAD`, allowed headers `content-type`,
+  `cache-control` and `range`, exposed headers `content-length`, `content-range` and `accept-ranges`.
 - **Cloudflare DNS:** point `api` and `collab` at the ALB as DNS-only (grey cloud).
 - **Secrets:** a long random `INVITE_SECRET` (changing it invalidates shared links).
 

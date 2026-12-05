@@ -16,10 +16,11 @@ import type { Config } from './config';
 import type { Invites } from './invite';
 import type { BoardMedia } from './media';
 import { boardRoutes } from './routes/boards';
-import { documentRoutes } from './routes/documents';
+import { bookRoutes } from './routes/books';
 import { fileRoutes } from './routes/files';
 import { meRoutes } from './routes/me';
 import { mediaRoutes } from './routes/media';
+import { recentRoutes } from './routes/recents';
 import { sessionRoutes } from './routes/sessions';
 import type { Storage } from './storage';
 import type { TurnIssuer } from './turn';
@@ -145,7 +146,8 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
       await v1.register(boardRoutes);
       await v1.register(sessionRoutes);
       await v1.register(fileRoutes);
-      await v1.register(documentRoutes);
+      await v1.register(bookRoutes);
+      await v1.register(recentRoutes);
       await v1.register(mediaRoutes);
     },
     { prefix: '/v1' },

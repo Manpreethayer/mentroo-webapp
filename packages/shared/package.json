@@ -13,6 +13,11 @@
       "@mentroo/source": "./src/constants.ts",
       "types": "./dist/constants.d.ts",
       "default": "./dist/constants.js"
+    },
+    "./page-ranges": {
+      "@mentroo/source": "./src/page-ranges.ts",
+      "types": "./dist/page-ranges.d.ts",
+      "default": "./dist/page-ranges.js"
     }
   },
   "files": [

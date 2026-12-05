@@ -1,9 +1,8 @@
 'use client';
 
-import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import {
+  type Book,
   DOC,
-  type DocumentMeta,
   type Flashcard,
   NOTEBOOK,
   type Presence,
@@ -12,6 +11,7 @@ import {
   type ReadingProgress,
 } from '@mentroo/shared';
 import {
+  ArrowLeft,
   Bookmark,
   BookOpen,
   Brush,
@@ -19,19 +19,14 @@ import {
   ChevronRight,
   Eraser,
   Highlighter,
-  ImagePlus,
   Library as LibraryIcon,
   Lock,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
   MousePointer2,
   PanelLeft,
   PenLine,
   Rows3,
-  Scissors,
   Users,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -47,26 +42,24 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import type { Awareness } from 'y-protocols/awareness';
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import { LaserIcon } from '@/components/board/tool-dock';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { api } from '@/lib/api';
 import { addPage } from '@/lib/page-ranges';
-import { loadBoardPdf } from '@/lib/pdf';
-import type { PresenceSync } from '@/lib/presence';
+import { addMissingCover, loadBook } from '@/lib/pdf';
+import type { Follower } from '@/lib/room-follow';
 import { cn } from '@/lib/utils';
 import { Contents, type ContentsTab } from './contents';
-import { copyToBoard } from './copy-to-board';
 import {
   type CardDraft,
   CardEditor,
@@ -75,25 +68,22 @@ import {
   saveCard,
   useCards,
 } from './flashcards';
-import { Library } from './library';
 import { type NewMark, useMarks, type Visibility } from './marks';
 import { useNotebook } from './notebook';
 import { ColorDots, MarkCard, NotesTab } from './notes';
 import { type Laser, PdfPage, type ReaderTool, type Size } from './pdf-page';
-import { hasSavedPage, lastDocument, lastPage, savePage } from './progress';
+import { hasSavedPage, lastPage, savePage } from './progress';
 import { useYMap } from './use-ymap';
 
 export type ReaderLayout = 'side' | 'full';
 
-/** `board`: needs drawing rights on the board (the rest also work on your private marks). */
-const TOOLS: { tool: ReaderTool; label: string; key: string; board?: boolean }[] = [
-  { tool: 'select', label: 'Select text, or click a highlight to add a note', key: 'v' },
-  { tool: 'highlight', label: 'Highlighter: select text to mark it', key: 'h' },
+const TOOLS: { tool: ReaderTool; label: string; key: string }[] = [
+  { tool: 'select', label: 'Select', key: 'v' },
+  { tool: 'highlight', label: 'Highlighter', key: 'h' },
   { tool: 'pen', label: 'Pen', key: 'p' },
   { tool: 'marker', label: 'Marker', key: 'm' },
   { tool: 'eraser', label: 'Eraser', key: 'e' },
   { tool: 'laser', label: 'Laser pointer', key: 'l' },
-  { tool: 'snip', label: 'Copy part of a page to the board', key: 's', board: true },
 ];
 const MARKING: ReaderTool[] = ['highlight', 'pen', 'marker'];
 
@@ -142,7 +132,7 @@ function useAwarenessStates(awareness: Awareness | null) {
  * The page the person you follow is reading (someone you chose in People, or the host while
  * they present). The board opens the reader to it, and turns pages with them.
  */
-export function useLeaderReading(awareness: Awareness | null, presence: PresenceSync | null) {
+export function useLeaderReading(awareness: Awareness | null, presence: Follower | null) {
   const states = useAwarenessStates(awareness);
   const leader = presence?.followingId ?? null;
   const reading = leader === null ? null : (states.get(leader)?.reading ?? null);
@@ -159,11 +149,12 @@ export interface ReaderProps {
   doc: Y.Doc;
   meId: string;
   meName: string;
+  /** Signed in without an account (no library of their own). */
+  isGuest?: boolean;
   isOwner: boolean;
   canDraw: boolean;
   awareness: Awareness | null;
-  presence: PresenceSync | null;
-  excalidraw: ExcalidrawImperativeAPI | null;
+  presence: Follower | null;
   layout: ReaderLayout;
   /** Phones: always full screen, no side by side. */
   mobile: boolean;
@@ -173,57 +164,132 @@ export interface ReaderProps {
   initialDocument?: string | null;
   onLayout: (layout: ReaderLayout) => void;
   onClose: () => void;
+  /** Reading on your own, on the book's page: no board, no one else. */
+  solo?: boolean;
+  /** Reading together in the book's room: the room's own controls go in the header. */
+  room?: { controls: React.ReactNode };
 }
 
 /**
- * Reading PDFs together, beside the board or over it. The board's PDFs, then the one you open:
- * pages, marks, bookmarks, and everyone's lasers.
+ * Reading a book on your own, on its page: just you and your notebook (private marks, notes,
+ * flashcards, bookmarks, progress). "Read together" takes it onto a board.
  */
-export function Reader(props: ReaderProps) {
-  const { boardId, doc, leader, initialDocument } = props;
-  const notebook = useNotebook(boardId, props.meId);
-  const documents = useYMap<DocumentMeta>(doc, DOC.documents);
-  const [documentId, setDocumentId] = useState<string | null>(() => {
-    const ids = new Set(doc.getMap(DOC.documents).keys());
-    const want = leader?.doc ?? initialDocument ?? lastDocument(boardId);
-    return want && ids.has(want) ? want : null;
-  });
-
-  // Follow whoever you follow into the PDF they're reading.
-  useEffect(() => {
-    if (leader && leader.doc !== documentId && documents.some(([id]) => id === leader.doc))
-      setDocumentId(leader.doc);
-  }, [leader, documentId, documents]);
-
-  const meta = documents.find(([id]) => id === documentId)?.[1];
-  // Removed while open (by someone else): back to the list.
-  useEffect(() => {
-    if (documentId && documents.length && !meta) setDocumentId(null);
-  }, [documentId, documents, meta]);
-
-  if (!documentId || !meta)
-    return (
-      <Shell {...props} title="PDFs">
-        <Library
-          boardId={boardId}
-          doc={doc}
-          meId={props.meId}
-          isOwner={props.isOwner}
-          canDraw={props.canDraw}
-          notebook={notebook}
-          onOpen={setDocumentId}
-        />
-      </Shell>
-    );
-
+export function SoloReader({
+  book,
+  meId,
+  meName,
+  mobile,
+  onBack,
+  onReadTogether,
+}: {
+  book: { id: string; name: string; pages: number; mine: boolean; coverUrl: string | null };
+  meId: string;
+  meName: string;
+  mobile: boolean;
+  onBack: () => void;
+  onReadTogether: () => void;
+}) {
+  // No board: a doc for the shared parts that nobody else sees, and nothing is shared into.
+  const alone = useMemo(() => new Y.Doc(), []);
+  useEffect(() => () => alone.destroy(), [alone]);
   return (
     <DocumentView
-      key={documentId}
-      {...props}
-      documentId={documentId}
-      meta={meta}
-      notebook={notebook}
-      onLibrary={() => setDocumentId(null)}
+      boardId=""
+      doc={alone}
+      meId={meId}
+      meName={meName}
+      isOwner={false}
+      canDraw={false}
+      awareness={null}
+      presence={null}
+      layout="full"
+      mobile={mobile}
+      leader={null}
+      onLayout={() => {}}
+      onClose={onBack}
+      solo
+      documentId={book.id}
+      meta={book}
+      onLibrary={onBack}
+      onReadTogether={onReadTogether}
+      needsCover={book.mine && !book.coverUrl}
+    />
+  );
+}
+
+/**
+ * Reading a book together, in its room: the book full screen, everyone's shared marks, Follow
+ * and the laser, with the room's people, call and recording controls in the header.
+ */
+export function RoomReader({
+  roomId,
+  bookId,
+  doc,
+  meId,
+  meName,
+  isOwner,
+  canDraw,
+  awareness,
+  follower,
+  mobile,
+  controls,
+  onBack,
+}: {
+  roomId: string;
+  bookId: string;
+  doc: Y.Doc;
+  meId: string;
+  meName: string;
+  isOwner: boolean;
+  canDraw: boolean;
+  awareness: Awareness | null;
+  follower: Follower | null;
+  mobile: boolean;
+  controls: React.ReactNode;
+  onBack: () => void;
+}) {
+  const [book, setBook] = useState<Book | null>(null);
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    api.books.get(bookId).then(
+      (r) => setBook(r.book),
+      () => setGone(true),
+    );
+  }, [bookId]);
+  const leader = useLeaderReading(awareness, follower);
+  if (gone)
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <h1 className="font-semibold text-xl">This book isn’t here any more</h1>
+        <p className="text-muted-foreground">Its owner deleted it.</p>
+      </div>
+    );
+  if (!book)
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner className="size-6" />
+      </div>
+    );
+  return (
+    <DocumentView
+      boardId={roomId}
+      doc={doc}
+      meId={meId}
+      meName={meName}
+      isOwner={isOwner}
+      canDraw={canDraw}
+      awareness={awareness}
+      presence={follower}
+      layout="full"
+      mobile={mobile}
+      leader={leader}
+      onLayout={() => {}}
+      onClose={onBack}
+      room={{ controls }}
+      documentId={book.id}
+      meta={book}
+      onLibrary={onBack}
+      needsCover={book.mine && !book.coverUrl}
     />
   );
 }
@@ -231,17 +297,16 @@ export function Reader(props: ReaderProps) {
 /** The frame around the reader: its own header, then the content. */
 function Shell({
   title,
-  layout,
-  mobile,
-  onLayout,
-  onClose,
   left,
   right,
+  below,
   children,
-}: ReaderProps & {
+}: {
   title: React.ReactNode;
   left?: React.ReactNode;
   right?: React.ReactNode;
+  /** A second row (phones: the room's controls, which don't fit beside the title). */
+  below?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -250,18 +315,12 @@ function Shell({
         {left}
         <div className="min-w-0 flex-1 truncate px-1 font-medium text-sm">{title}</div>
         {right}
-        {!mobile && (
-          <IconButton
-            label={layout === 'full' ? 'Read beside the board' : 'Read full screen'}
-            onClick={() => onLayout(layout === 'full' ? 'side' : 'full')}
-          >
-            {layout === 'full' ? <Minimize2 /> : <Maximize2 />}
-          </IconButton>
-        )}
-        <IconButton label="Close the reader" onClick={onClose}>
-          <X />
-        </IconButton>
       </header>
+      {below && (
+        <div className="flex h-11 shrink-0 items-center gap-2 overflow-x-auto border-b px-2 [scrollbar-width:none]">
+          {below}
+        </div>
+      )}
       {children}
     </div>
   );
@@ -304,30 +363,35 @@ function IconButton({
 function DocumentView(
   props: ReaderProps & {
     documentId: string;
-    meta: DocumentMeta;
-    notebook: Y.Doc | null;
+    meta: { name: string; pages: number };
     onLibrary: () => void;
+    /** Solo: bring the book onto a board to read with others. */
+    onReadTogether?: () => void;
+    /** It's yours and has no cover yet: draw one from page one. */
+    needsCover?: boolean;
   },
 ) {
   const {
     boardId,
     doc,
-    notebook,
     meId,
     meName,
     isOwner,
     canDraw,
     awareness,
     presence,
-    excalidraw,
     layout,
     mobile,
     leader,
     documentId,
     meta,
-    onLayout,
     onLibrary,
+    onReadTogether,
+    needsCover,
+    solo = false,
+    room,
   } = props;
+  const notebook = useNotebook(documentId, meId);
 
   /* ------------------------------------------------------------ the PDF */
 
@@ -338,14 +402,18 @@ function DocumentView(
     void attempt;
     let cancelled = false;
     setFailed(false);
-    loadBoardPdf(boardId, documentId).then(
-      (p) => !cancelled && setPdf(p),
+    loadBook(documentId).then(
+      (p) => {
+        if (cancelled) return;
+        setPdf(p);
+        if (needsCover) void addMissingCover(documentId, p);
+      },
       () => !cancelled && setFailed(true),
     );
     return () => {
       cancelled = true;
     };
-  }, [boardId, documentId, attempt]);
+  }, [documentId, attempt, needsCover]);
   const pages = pdf?.numPages ?? meta.pages;
   const pageNumbers = useMemo(() => Array.from({ length: pages }, (_, i) => i + 1), [pages]);
 
@@ -410,7 +478,8 @@ function DocumentView(
   const fit = useMemo(() => {
     if (!view.w) return 1;
     const pad = mobile ? 16 : 48;
-    if (mode === 'scroll') return Math.max(0.1, (view.w - pad) / base.w);
+    // Fit the width, up to a comfortable reading size (about 920 px for a letter page).
+    if (mode === 'scroll') return Math.max(0.1, Math.min((view.w - pad) / base.w, 1.5));
     const w = spread ? base.w * 2 + GAP : base.w;
     return Math.max(0.1, Math.min((view.w - pad) / w, (view.h - 104) / base.h));
   }, [view, base, mode, spread, mobile]);
@@ -431,7 +500,7 @@ function DocumentView(
   /* ------------------------------------------------------------ where you are */
 
   const [page, setPage] = useState(() =>
-    Math.min(leader?.doc === documentId ? leader.page : lastPage(boardId, documentId), meta.pages),
+    Math.min(leader?.doc === documentId ? leader.page : lastPage(documentId), meta.pages),
   );
   const [scrollTop, setScrollTop] = useState(0);
   const frac = useRef(0);
@@ -507,9 +576,9 @@ function DocumentView(
 
   // Remember the place; tell everyone where you are; the host's place goes into recordings.
   useEffect(() => {
-    savePage(boardId, documentId, page);
+    savePage(documentId, page, solo ? undefined : boardId);
     awareness?.setLocalStateField('reading', { doc: documentId, page });
-  }, [awareness, boardId, documentId, page]);
+  }, [awareness, boardId, documentId, page, solo]);
   useEffect(
     () => () => {
       awareness?.setLocalStateField('reading', null);
@@ -631,6 +700,14 @@ function DocumentView(
   const bookmarkMap = (id: string) =>
     privateBookmarks.has(id) ? ownBookmarksMap : canDraw ? bookmarksMap : null;
   const shown = spread ? [page, page + 1].filter((n) => n <= pages) : [page];
+  const ahead = {
+    before: Array.from({ length: spread ? 2 : 1 }, (_, i) => page - (spread ? 2 : 1) + i).filter(
+      (n) => n >= 1,
+    ),
+    after: Array.from({ length: spread ? 2 : 1 }, (_, i) => page + shown.length + i).filter(
+      (n) => n <= pages,
+    ),
+  };
   const bookmarkHere = bookmarks.find(([, b]) => shown.includes(b.page));
   const toggleBookmark = () => {
     if (bookmarkHere) {
@@ -667,7 +744,7 @@ function DocumentView(
   }, [progressMap, pdf, documentId, shownKey, page]);
 
   // Continue where you left off on another device: this browser had no place for it.
-  const placedFromNotebook = useRef(hasSavedPage(boardId, documentId) || Boolean(leader));
+  const placedFromNotebook = useRef(hasSavedPage(documentId) || Boolean(leader));
   useEffect(() => {
     if (placedFromNotebook.current || !progress || !pdf || !view.h) return;
     placedFromNotebook.current = true;
@@ -715,30 +792,6 @@ function DocumentView(
       if (id !== awareness?.clientID && s.reading?.doc === documentId) n++;
     return n;
   }, [states, awareness, documentId]);
-
-  /* ------------------------------------------------------------ copy to the board */
-
-  const copy = async (n: number, region?: { x: number; y: number; w: number; h: number }) => {
-    if (!excalidraw || !pdf) return;
-    const id = toast.loading(region ? 'Copying to the board…' : `Copying page ${n} to the board…`);
-    try {
-      await copyToBoard(
-        excalidraw,
-        pdf,
-        n,
-        region,
-        (marksByPage.get(n) ?? []).map(([, m]) => m),
-      );
-      toast.success(region ? 'Copied to the board' : `Page ${n} is on the board`, {
-        id,
-        ...(layout === 'full' && {
-          action: { label: 'Show', onClick: () => onLayout('side') },
-        }),
-      });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not copy it.', { id });
-    }
-  };
 
   /* ------------------------------------------------------------ keys */
 
@@ -804,7 +857,7 @@ function DocumentView(
       return;
     }
     const pick = TOOLS.find((x) => x.key === e.key.toLowerCase());
-    if (pick && (canDraw || !pick.board)) setTool(pick.tool);
+    if (pick) setTool(pick.tool);
   };
 
   // Ctrl/⌘ + wheel (and trackpad pinch) zooms the pages, not the browser.
@@ -835,7 +888,7 @@ function DocumentView(
     scale,
     size: sizeOf(n),
     marks: marksByPage.get(n) ?? [],
-    tool: canDraw || tool !== 'snip' ? tool : 'select',
+    tool,
     color,
     query: contents === 'search' ? query : undefined,
     lasers: lasersOn(n),
@@ -857,12 +910,6 @@ function DocumentView(
     onPick: (id: string | null) => setPicked(id ? { id, page: n } : null),
     card: picked?.page === n ? pickedCard : null,
     onLaser: (at: { x: number; y: number } | null) => sendLaser(at && { page: n, ...at }),
-    onSnip: canDraw
-      ? (r: { x: number; y: number; w: number; h: number }) => {
-          setTool('select');
-          void copy(n, r);
-        }
-      : undefined,
   });
 
   let body: React.ReactNode = null;
@@ -919,12 +966,19 @@ function DocumentView(
             goTo(page + (dx < 0 ? step : -step));
         }}
       >
-        {shown.map((n) => (
+        {/* The pages either side are drawn ahead, hidden, so turning to them is instant. */}
+        {[...ahead.before, ...shown, ...ahead.after].map((n) => (
           <PdfPage
             key={n}
             {...pageProps(n)}
             visible
-            className={turn.current === 'next' ? 'reader-turn-next' : 'reader-turn-prev'}
+            className={
+              shown.includes(n)
+                ? turn.current === 'next'
+                  ? 'reader-turn-next'
+                  : 'reader-turn-prev'
+                : 'hidden'
+            }
           />
         ))}
       </div>
@@ -949,11 +1003,17 @@ function DocumentView(
         }
         left={
           <>
-            <IconButton label="All PDFs on this board" onClick={onLibrary}>
-              <LibraryIcon />
-            </IconButton>
+            {solo || room ? (
+              <IconButton label="Back" onClick={onLibrary}>
+                <ArrowLeft />
+              </IconButton>
+            ) : (
+              <IconButton label="Books on this board" onClick={onLibrary}>
+                <LibraryIcon />
+              </IconButton>
+            )}
             <IconButton
-              label={contents ? 'Hide contents' : 'Pages, search, notes, bookmarks and flashcards'}
+              label="Contents"
               active={Boolean(contents)}
               onClick={() => setContents((c) => (c ? null : 'pages'))}
             >
@@ -961,10 +1021,17 @@ function DocumentView(
             </IconButton>
           </>
         }
+        below={mobile ? room?.controls : undefined}
         right={
           <>
+            {!mobile && room?.controls}
+            {onReadTogether && (
+              <Button size="sm" variant="outline" className="mr-1" onClick={onReadTogether}>
+                <Users /> <span className="hidden sm:inline">Read together</span>
+              </Button>
+            )}
             <IconButton
-              label={bookmarkHere ? 'Remove bookmark' : 'Bookmark this page'}
+              label={bookmarkHere ? 'Remove bookmark' : 'Bookmark'}
               active={Boolean(bookmarkHere)}
               disabled={Boolean(bookmarkHere && !bookmarkMap(bookmarkHere[0]))}
               onClick={toggleBookmark}
@@ -977,29 +1044,18 @@ function DocumentView(
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuContent align="end" className="w-36">
                 <DropdownMenuRadioGroup
                   value={mode}
                   onValueChange={(v) => setMode(v as 'scroll' | 'pages')}
                 >
                   <DropdownMenuRadioItem value="scroll">
-                    <Rows3 /> Scroll through pages
+                    <Rows3 /> Scroll
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="pages">
-                    <BookOpen /> Turn pages like a book
+                    <BookOpen /> Flip
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
-                {canDraw && excalidraw && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => void copy(page)}>
-                      <ImagePlus /> Copy page {page} to the board
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => setTool('snip')}>
-                      <Scissors /> Copy part of a page…
-                    </DropdownMenuItem>
-                  </>
-                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -1052,7 +1108,6 @@ function DocumentView(
               cards={
                 <CardsTab
                   cards={cards}
-                  page={page}
                   onNew={() => setDraft({ doc: documentId, page, front: '', back: '' })}
                   onEdit={(id) => {
                     const c = cards.find(([k]) => k === id)?.[1];
@@ -1110,7 +1165,8 @@ function DocumentView(
                   setZoom((z) => [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? z)
                 }
                 onZoomFit={() => setZoom(1)}
-                visibility={MARKING.includes(tool) ? visibility : null}
+                visibility={MARKING.includes(tool) && !solo ? visibility : null}
+                solo={solo}
                 onVisibility={setVisibility}
               />
             )}
@@ -1159,6 +1215,7 @@ function Toolbar({
   onZoomFit,
   visibility,
   onVisibility,
+  solo,
 }: {
   tool: ReaderTool;
   onTool: (t: ReaderTool) => void;
@@ -1176,6 +1233,8 @@ function Toolbar({
   /** Who sees the marks you're about to make (null: the tool in hand makes none). */
   visibility: Visibility | null;
   onVisibility: (v: Visibility) => void;
+  /** Reading alone: no laser (nobody to point at). */
+  solo: boolean;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   const icons: Record<ReaderTool, React.ReactNode> = {
@@ -1185,13 +1244,12 @@ function Toolbar({
     marker: <Brush />,
     eraser: <Eraser />,
     laser: <LaserIcon on={tool === 'laser'} />,
-    snip: <Scissors />,
   };
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-2">
       <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border bg-card/95 p-1 shadow-lg backdrop-blur">
         <fieldset className="flex items-center gap-0.5" aria-label="Reading tools">
-          {TOOLS.filter((t) => canDraw || !t.board).map((t) => (
+          {TOOLS.filter((t) => !(solo && t.tool === 'laser')).map((t) => (
             <IconButton
               key={t.tool}
               side="top"
@@ -1214,10 +1272,10 @@ function Toolbar({
             side="top"
             label={
               !canDraw
-                ? 'Only you see your marks: the board is view-only'
+                ? 'Only you (view-only)'
                 : visibility === 'me'
-                  ? 'Only you see new marks. Click to share them with everyone'
-                  : 'Everyone sees new marks. Click to keep them to yourself'
+                  ? 'Only you see new marks'
+                  : 'Everyone sees new marks'
             }
             active={visibility === 'me'}
             disabled={!canDraw}
@@ -1272,7 +1330,7 @@ function Toolbar({
         </div>
         <span className="mx-0.5 h-6 w-px bg-border" aria-hidden />
         <div className="flex items-center gap-0.5">
-          <IconButton side="top" label="Zoom out (Ctrl/⌘ −)" onClick={onZoomOut}>
+          <IconButton side="top" label="Zoom out" onClick={onZoomOut}>
             <ZoomOut />
           </IconButton>
           <Tooltip>
@@ -1285,9 +1343,9 @@ function Toolbar({
                 {zoomLabel}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="top">Fit (Ctrl/⌘ 0)</TooltipContent>
+            <TooltipContent side="top">Fit</TooltipContent>
           </Tooltip>
-          <IconButton side="top" label="Zoom in (Ctrl/⌘ +)" onClick={onZoomIn}>
+          <IconButton side="top" label="Zoom in" onClick={onZoomIn}>
             <ZoomIn />
           </IconButton>
         </div>

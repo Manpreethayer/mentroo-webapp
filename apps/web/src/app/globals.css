@@ -640,3 +640,12 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
     animation: none;
   }
 }
+
+/* An empty board's card: the faint dot grid of a fresh canvas. */
+.canvas-dots {
+  background-image: radial-gradient(
+    color-mix(in srgb, currentColor 18%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 14px 14px;
+}

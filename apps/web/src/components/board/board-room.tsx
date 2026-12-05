@@ -19,7 +19,15 @@ import {
   type Me,
   type Presence,
 } from '@mentroo/shared';
-import { BookOpen, CloudCheck, CloudOff, CloudUpload, LoaderCircle } from 'lucide-react';
+import {
+  CloudCheck,
+  CloudOff,
+  CloudUpload,
+  History,
+  LoaderCircle,
+  Megaphone,
+  X,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -27,12 +35,13 @@ import { toast } from 'sonner';
 import type { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { LogoMark, Wordmark } from '@/components/logo';
-import { Reader, type ReaderLayout, useLeaderReading } from '@/components/reader/reader';
+import { RoomReader } from '@/components/reader/reader';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { batched, FRAME_MS } from '@/lib/batch';
+import { keepPreview } from '@/lib/board-preview';
 import { BoardSync } from '@/lib/board-sync';
 import { BoardCall } from '@/lib/call';
 import { applyCanvasBackground } from '@/lib/canvas-background';
@@ -41,6 +50,7 @@ import { env } from '@/lib/env';
 import { libraryAdapter, nameThisTab } from '@/lib/library';
 import { keepLocally } from '@/lib/local-boards';
 import { collaboratorsFrom, PresenceSync } from '@/lib/presence';
+import { RoomFollow } from '@/lib/room-follow';
 import { accessToken } from '@/lib/supabase';
 import { cn } from '@/lib/utils';
 import { ClaimBanner, GuestBanner, SavePrompt } from './banners';
@@ -176,14 +186,15 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
         if (!isOwner)
           toast.message(
             event.everyoneCanDraw
-              ? 'You can draw on the board now'
-              : 'The board is view-only for now',
+              ? initialBoard.kind === 'reading'
+                ? 'You can mark the book now'
+                : 'You can draw on the board now'
+              : 'View-only for now',
           );
       }
       if (event.type === 'session.ended') {
         setSession((l) => (l?.id === event.sessionId ? null : l));
-        if (!isOwner)
-          toast.message('Recording stopped. It’s in the board’s menu, under Recordings.');
+        if (!isOwner) toast.message('Recording stopped. Find it under Recordings.');
       }
     };
     provider.on('status', onStatus);
@@ -197,9 +208,11 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
       provider.off('authenticationFailed', onDenied);
       provider.off('stateless', onStateless);
     };
-  }, [provider, awareness, me, isOwner, call, local, initialBoard.ownerName]);
+  }, [provider, awareness, me, isOwner, call, local, initialBoard.ownerName, initialBoard.kind]);
 
-  const boardName = isOwner ? board.title : `${board.ownerName}’s board`;
+  // A reading room is named after its book.
+  const boardName =
+    isOwner || board.kind === 'reading' ? board.title : `${board.ownerName}’s board`;
   const home = me.isGuest ? '/' : '/dashboard';
   useEffect(() => {
     document.title = `${boardName} · Mentroo`;
@@ -207,7 +220,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
 
   // Arriving while a session is being recorded: say so before anything else.
   useEffect(() => {
-    if (!isOwner && initialBoard.activeSession) announceRecording('This board is being recorded');
+    if (!isOwner && initialBoard.activeSession) announceRecording('Recording is on');
   }, [isOwner, initialBoard.activeSession]);
 
   // Shape libraries: saved in this browser; ones installed from libraries.excalidraw.com come
@@ -286,6 +299,25 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     return () => window.removeEventListener('pagehide', flush);
   }, [excalidraw, excalidrawReady, synced, localReady, doc, board.id]);
 
+  // The board's card picture on the dashboard, from anyone who can draw.
+  useEffect(() => {
+    if (!excalidraw || !excalidrawReady || !canDraw || !(synced || localReady)) return;
+    return keepPreview(excalidraw, board.id);
+  }, [excalidraw, excalidrawReady, canDraw, synced, localReady, board.id]);
+
+  // A reading room has no canvas: Follow (and the host leading) work on the book's pages.
+  const reading = board.kind === 'reading';
+  const [follower, setFollower] = useState<RoomFollow | null>(null);
+  useEffect(() => {
+    if (!reading || !awareness) return;
+    const f = new RoomFollow(awareness);
+    setFollower(f);
+    return () => {
+      f.dispose();
+      setFollower(null);
+    };
+  }, [reading, awareness]);
+
   // Other people on the canvas (cursors, laser, selections), and ours to them.
   useEffect(() => {
     if (!excalidraw || !excalidrawReady || !awareness) return;
@@ -316,43 +348,6 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
 
   const recorder = useSessionRecorder({ enabled: isOwner, session, call });
 
-  /* ---------------------------------------------------------------- the PDF reader */
-
-  const [reader, setReader] = useState<{ open: boolean; doc?: string | null }>({ open: false });
-  // Beside the board or full screen: as you last had it, in this browser.
-  const [readerLayout, setLayoutState] = useState<ReaderLayout>(() =>
-    typeof localStorage !== 'undefined' && localStorage.getItem(READER_LAYOUT) === 'full'
-      ? 'full'
-      : 'side',
-  );
-  const setReaderLayout = (layout: ReaderLayout) => {
-    setLayoutState(layout);
-    try {
-      localStorage.setItem(READER_LAYOUT, layout);
-    } catch {}
-  };
-  const leaderReading = useLeaderReading(awareness, presence);
-  // Following someone (or the host presenting) who opens a PDF opens it for you too; when they
-  // close it, it closes again, unless you opened it yourself.
-  const openedByLeader = useRef(false);
-  const leading = Boolean(leaderReading);
-  useEffect(() => {
-    if (leading) {
-      setReader((r) => {
-        if (r.open) return r;
-        openedByLeader.current = true;
-        return { open: true };
-      });
-    } else if (openedByLeader.current) {
-      openedByLeader.current = false;
-      setReader({ open: false });
-    }
-  }, [leading]);
-  const toggleReader = () => {
-    openedByLeader.current = false;
-    setReader((r) => ({ open: !r.open }));
-  };
-
   async function startSession() {
     try {
       const l = await api.startSession(board.id);
@@ -360,8 +355,8 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
       toast.message('Recording', {
         description:
           call?.snapshot.status === 'joined'
-            ? 'The board and the call’s sound are being recorded. Everyone on the board can see that it’s on.'
-            : 'The board is being recorded. Join the call to record its sound too. Everyone on the board can see that it’s on.',
+            ? 'Everything here and the call’s sound. Everyone can see that it’s on.'
+            : 'Join the call to record its sound too. Everyone can see that it’s on.',
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not start recording.');
@@ -392,7 +387,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     if (!board.inviteUrl) return;
     try {
       await navigator.clipboard.writeText(board.inviteUrl);
-      toast.success('Invite link copied. Share it with anyone you want on the board.');
+      toast.success('Invite link copied');
     } catch {
       // Clipboard blocked (permissions, some in-app browsers): show the link to copy by hand.
       toast.message('Share this link to invite people', {
@@ -410,7 +405,6 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     isOwner,
     excalidraw: excalidrawReady ? excalidraw : null,
     onSessions: () => setPanel(true),
-    onReader: toggleReader,
   };
   const menu = <BoardSheet {...boardActions} />;
 
@@ -421,25 +415,18 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
         board={board}
         meId={me.id}
         awareness={awareness}
-        presence={presence}
+        presence={presence ?? follower}
         onBoardChange={setBoard}
         onCopyInvite={copyInvite}
       />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant={reader.open ? 'secondary' : 'outline'}
-            size={tight ? 'icon' : 'default'}
-            className="rounded-lg"
-            aria-pressed={reader.open}
-            onClick={toggleReader}
-          >
-            <BookOpen /> <span className={cn(tight && 'sr-only')}>Read</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Open a PDF and read it together</TooltipContent>
-      </Tooltip>
-      {isOwner && <PresentButton presence={presence} snapshot={presentation} />}
+      {reading ? (
+        <>
+          {follower && <FollowChip follower={follower} awareness={awareness} />}
+          {isOwner && follower && <LeadButton follower={follower} />}
+        </>
+      ) : (
+        isOwner && <PresentButton presence={presence} snapshot={presentation} />
+      )}
       <SessionControls
         session={session}
         isOwner={isOwner}
@@ -447,13 +434,30 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
         onStart={startSession}
         onEnd={endSession}
       />
+      {reading && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Recordings"
+              onClick={() => setPanel(true)}
+            >
+              <History />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Recordings</TooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 
   if (status === 'full')
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <h1 className="font-semibold text-xl">This board is full</h1>
+        <h1 className="font-semibold text-xl">
+          {board.kind === 'reading' ? 'This room is full' : 'This board is full'}
+        </h1>
         <p className="text-muted-foreground">
           {LIMITS.peoplePerBoard} people are on it already. Try again when someone leaves.
         </p>
@@ -466,10 +470,52 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   if (status === 'denied')
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <h1 className="font-semibold text-xl">You’re no longer on this board</h1>
+        <h1 className="font-semibold text-xl">
+          {board.kind === 'reading'
+            ? 'You’re no longer in this room'
+            : 'You’re no longer on this board'}
+        </h1>
         <p className="text-muted-foreground">
           It was deleted, or the host removed you. Ask them for a new invite link if you need it.
         </p>
+      </div>
+    );
+
+  // Reading a book together: the book in place of a canvas.
+  if (reading && doc && board.bookId)
+    return (
+      <div className="board-canvas fixed inset-0 flex flex-col">
+        <div className="relative min-h-0 flex-1">
+          {!synced && !localReady && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/70">
+              <Spinner className="size-6" />
+            </div>
+          )}
+          <RoomReader
+            roomId={board.id}
+            bookId={board.bookId}
+            doc={doc}
+            meId={me.id}
+            meName={me.displayName}
+            isOwner={isOwner}
+            canDraw={canDraw}
+            awareness={awareness}
+            follower={follower}
+            mobile={narrow}
+            controls={controls}
+            onBack={() => router.push(me.isGuest ? '/' : '/dashboard/books')}
+          />
+          {call && <CallDock call={call} recording={Boolean(session)} presenting={false} compact />}
+          {panel && (
+            <SessionsPanel
+              boardId={board.id}
+              isGuestOwner={me.isGuest && isOwner}
+              canRecord={isOwner}
+              onClose={() => setPanel(false)}
+            />
+          )}
+          {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
+        </div>
       </div>
     );
 
@@ -546,7 +592,6 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               call={call}
               recording={Boolean(session)}
               presenting={Boolean(presentation.presenting || presentation.presenter)}
-              compact={reader.open && (narrow || readerLayout === 'full')}
             />
           )}
           <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
@@ -560,113 +605,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
           )}
           {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
         </div>
-        {reader.open && doc && (
-          <ReaderPane
-            full={readerLayout === 'full' || narrow}
-            onResize={() => excalidraw?.refresh()}
-          >
-            <Reader
-              boardId={board.id}
-              doc={doc}
-              meId={me.id}
-              meName={me.displayName}
-              isOwner={isOwner}
-              canDraw={canDraw}
-              awareness={awareness}
-              presence={presence}
-              excalidraw={excalidrawReady ? excalidraw : null}
-              layout={narrow ? 'full' : readerLayout}
-              mobile={narrow}
-              leader={leaderReading}
-              initialDocument={reader.doc}
-              onLayout={setReaderLayout}
-              onClose={() => {
-                openedByLeader.current = false;
-                // Closing it while following someone who reads: stop following.
-                if (leaderReading) presence?.follow(null);
-                setReader({ open: false });
-              }}
-            />
-          </ReaderPane>
-        )}
       </div>
-    </div>
-  );
-}
-
-const READER_WIDTH = 'mentroo:reader-width';
-const READER_LAYOUT = 'mentroo:reader-layout';
-
-/**
- * Where the reader sits: beside the board, as wide as you drag it (kept in this browser), or
- * over the whole board.
- */
-function ReaderPane({
-  full,
-  onResize,
-  children,
-}: {
-  full: boolean;
-  onResize: () => void;
-  children: React.ReactNode;
-}) {
-  const [width, setWidth] = useState(() => {
-    const saved = Number(
-      typeof localStorage === 'undefined' ? 0 : localStorage.getItem(READER_WIDTH),
-    );
-    return saved > 0 ? saved : Math.round(window.innerWidth * 0.46);
-  });
-  const clamp = (w: number) => Math.max(360, Math.min(window.innerWidth - 360, w));
-  const shown = clamp(width);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the board re-measures after a resize
-  useEffect(() => {
-    const t = setTimeout(onResize, 50);
-    return () => clearTimeout(t);
-  }, [shown, full]);
-
-  // One element either way, so switching keeps the reader as it is (page, zoom, tool).
-  return (
-    <div
-      className={
-        full
-          ? 'absolute inset-0 z-30'
-          : 'relative z-10 shrink-0 border-l shadow-[-4px_0_12px_-8px_rgb(0_0_0/0.25)]'
-      }
-      style={full ? undefined : { width: shown }}
-    >
-      {/* biome-ignore lint/a11y/useSemanticElements: a draggable divider, not a horizontal rule */}
-      <div
-        hidden={full}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize the reader"
-        aria-valuenow={shown}
-        tabIndex={0}
-        className="absolute inset-y-0 -left-1.5 z-20 w-3 cursor-col-resize after:absolute after:inset-y-0 after:left-1.5 after:w-px after:bg-transparent after:transition-colors hover:after:bg-brand focus-visible:after:bg-brand"
-        onKeyDown={(e) => {
-          const d = e.key === 'ArrowLeft' ? 32 : e.key === 'ArrowRight' ? -32 : 0;
-          if (!d) return;
-          e.preventDefault();
-          setWidth((w) => clamp(w + d));
-        }}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          const startX = e.clientX;
-          const startW = shown;
-          const move = (ev: PointerEvent) => setWidth(clamp(startW + startX - ev.clientX));
-          const up = (ev: PointerEvent) => {
-            const w = clamp(startW + startX - ev.clientX);
-            try {
-              localStorage.setItem(READER_WIDTH, String(w));
-            } catch {}
-            window.removeEventListener('pointermove', move);
-            window.removeEventListener('pointerup', up);
-          };
-          window.addEventListener('pointermove', move);
-          window.addEventListener('pointerup', up);
-        }}
-      />
-      {children}
     </div>
   );
 }
@@ -707,14 +646,14 @@ function SaveStatus({
 
   const [Icon, label, hint, tone] =
     status === 'connecting'
-      ? [LoaderCircle, 'Connecting', 'Connecting to the board…', 'animate-spin']
+      ? [LoaderCircle, 'Connecting', 'Connecting…', 'animate-spin']
       : status === 'offline'
         ? [
             CloudOff,
             'Offline',
             canDraw
               ? 'You’re offline. Your changes are kept on this device and save when you’re back.'
-              : 'You’re offline. The board will catch up when you’re back.',
+              : 'You’re offline. You’ll catch up when you’re back.',
             'text-destructive',
           ]
         : !canDraw
@@ -724,7 +663,7 @@ function SaveStatus({
             : [
                 CloudCheck,
                 'Saved',
-                'All changes saved. Everyone on the board sees them as you draw.',
+                'All changes saved. Everyone sees them as they happen.',
                 'text-brand',
               ];
 
@@ -811,6 +750,63 @@ function announceRecording(title: string) {
     id: 'recording',
     duration: 12_000,
     description:
-      'The drawing, and the call’s sound while the host is on the call. Everyone on this board can watch it later.',
+      'What’s on screen, and the call’s sound while the host is on the call. Everyone here can watch it later.',
   });
+}
+
+function useFollowState(follower: RoomFollow) {
+  return useSyncExternalStore(
+    follower.subscribe,
+    () => `${follower.followingId}:${follower.leaderId}:${follower.leading}`,
+    () => '',
+  );
+}
+
+/** Host, in a reading room: everyone turns pages with you (and joins you if they arrive late). */
+function LeadButton({ follower }: { follower: RoomFollow }) {
+  useFollowState(follower);
+  const on = follower.leading;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant={on ? 'default' : 'outline'}
+          size="sm"
+          aria-pressed={on}
+          onClick={() => follower.lead(!on)}
+        >
+          <Megaphone /> <span className="hidden md:inline">{on ? 'Leading' : 'Lead'}</span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{on ? 'Stop leading' : 'Everyone follows your page'}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Whose pages you're following, with a way to stop (and look around on your own). */
+function FollowChip({
+  follower,
+  awareness,
+}: {
+  follower: RoomFollow;
+  awareness: HocuspocusProvider['awareness'];
+}) {
+  useFollowState(follower);
+  const id = follower.followingId;
+  if (id === null) return null;
+  const name =
+    (awareness?.getStates().get(id) as Partial<Presence> | undefined)?.user?.name ?? 'someone';
+  return (
+    <span className="inline-flex h-8 items-center gap-1 rounded-full bg-brand-fill/15 pr-1 pl-3 text-xs">
+      <span className="max-w-32 truncate">Following {name}</span>
+      <button
+        type="button"
+        aria-label="Stop following"
+        onClick={() => follower.follow(null)}
+        className="rounded-full p-1 hover:bg-accent"
+      >
+        <X className="size-3.5" />
+      </button>
+    </span>
+  );
 }

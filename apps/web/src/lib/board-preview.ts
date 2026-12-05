@@ -1,0 +1,83 @@
+import { exportToBlob, getSceneVersion } from '@excalidraw/excalidraw';
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import { api } from './api';
+import { PAPER } from './canvas-background';
+
+/** Wait for drawing to pause this long before taking a picture. */
+const SETTLE_MS = 4000;
+/** And at most this often. */
+const EVERY_MS = 20_000;
+
+/**
+ * Keep the board's card picture up to date: a small image of the drawing, taken a few seconds
+ * after you stop drawing (at most every 20 s) and when you leave the tab. Only what changed is
+ * sent; an empty board keeps none. Light, on paper, whatever the theme (cards show it as is).
+ */
+export function keepPreview(excalidraw: ExcalidrawImperativeAPI, boardId: string) {
+  // What this browser last sent for this board: opening an unchanged board sends nothing.
+  const KEY = `mentroo:preview:${boardId}`;
+  let sent = Number(localStorage.getItem(KEY) ?? -1);
+  let lastAt = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let busy = false;
+
+  const take = async () => {
+    timer = null;
+    const elements = excalidraw.getSceneElements();
+    const version = getSceneVersion(elements);
+    if (busy || version === sent || elements.length === 0) return;
+    busy = true;
+    try {
+      const blob = await exportToBlob({
+        elements,
+        files: excalidraw.getFiles(),
+        appState: {
+          ...excalidraw.getAppState(),
+          exportBackground: true,
+          exportWithDarkMode: false,
+          viewBackgroundColor: PAPER,
+        },
+        maxWidthOrHeight: 640,
+        mimeType: 'image/webp',
+        quality: 0.75,
+        exportPadding: 24,
+      });
+      await api.boardPreview(boardId, blob);
+      sent = version;
+      lastAt = Date.now();
+      try {
+        localStorage.setItem(KEY, String(version));
+      } catch {}
+    } catch {
+      // A missing preview only means a plainer card; try again on the next change.
+    } finally {
+      busy = false;
+    }
+  };
+
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    const wait = Math.max(SETTLE_MS, lastAt + EVERY_MS - Date.now());
+    timer = setTimeout(() => void take(), wait);
+  };
+
+  let seen = -1;
+  const off = excalidraw.onChange((elements) => {
+    const v = getSceneVersion(elements);
+    if (v === seen) return; // pointer moves, selection: not a drawing change
+    seen = v;
+    if (v !== sent) schedule();
+  });
+  const onHide = () => {
+    if (document.visibilityState === 'hidden' && timer) void take();
+  };
+  document.addEventListener('visibilitychange', onHide);
+  return () => {
+    off();
+    document.removeEventListener('visibilitychange', onHide);
+    if (timer) {
+      clearTimeout(timer);
+      void take();
+    }
+  };
+}

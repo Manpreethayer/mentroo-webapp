@@ -57,6 +57,41 @@
       "when": 1796449209624,
       "tag": "0007_notebooks",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796467959492,
+      "tag": "0008_books",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796467960611,
+      "tag": "0009_drop_board_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796468797362,
+      "tag": "0010_board_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796469399263,
+      "tag": "0011_reading_rooms_recents",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796470115381,
+      "tag": "0012_drop_board_book_links",
+      "breakpoints": true
     }
   ]
 }

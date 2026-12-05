@@ -49,7 +49,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/lib/api';
 import { batched } from '@/lib/batch';
-import type { PresenceSync } from '@/lib/presence';
+import type { Follower } from '@/lib/room-follow';
 
 interface Person {
   id: string;
@@ -120,7 +120,7 @@ export function PeoplePanel({
   board: Board;
   meId: string;
   awareness: Awareness | null;
-  presence: PresenceSync | null;
+  presence: Follower | null;
   onBoardChange: (b: Board) => void;
   onCopyInvite: () => void;
 }) {
@@ -184,7 +184,7 @@ export function PeoplePanel({
                 variant="ghost"
                 size="icon"
                 aria-label="Reset invite link"
-                title="Reset invite link: the old link stops working"
+                title="Reset link"
                 onClick={() =>
                   act(
                     async () => onBoardChange(await api.resetInvite(board.id)),
@@ -197,9 +197,13 @@ export function PeoplePanel({
             </div>
             <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
               <div className="grid gap-0.5">
-                <Label htmlFor="can-draw">Everyone can draw</Label>
+                <Label htmlFor="can-draw">
+                  {board.kind === 'reading' ? 'Everyone can mark' : 'Everyone can draw'}
+                </Label>
                 <p className="text-muted-foreground text-xs">
-                  Turn off to make the board view-only for everyone but you.
+                  {board.kind === 'reading'
+                    ? 'Off: only you highlight and draw on the book. Private notes still work.'
+                    : 'Off: only you can draw.'}
                 </p>
               </div>
               <Switch
@@ -290,7 +294,7 @@ export function PeoplePanel({
                       <MicOff /> Mute
                     </DropdownMenuItem>
                     <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(p)}>
-                      <UserMinus /> Remove from board
+                      <UserMinus /> Remove
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

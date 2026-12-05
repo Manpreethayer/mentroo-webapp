@@ -67,6 +67,8 @@ export const BoardSummary = z.object({
   ownerName: z.string().nullable(),
   /** When it was deleted: set for deleted boards. */
   deletedAt: z.string().nullable(),
+  /** A small picture of the drawing (null until someone has drawn on it). */
+  previewUrl: z.string().nullable(),
 });
 export type BoardSummary = z.infer<typeof BoardSummary>;
 
@@ -102,6 +104,10 @@ export const Board = z.object({
   activeSession: z
     .object({ id: Uuid, startedAt: z.string(), endsAt: z.string().nullable() })
     .nullable(),
+  /** A drawing board, or a room for reading one book together. */
+  kind: z.enum(['board', 'reading']),
+  /** A reading room's book. */
+  bookId: Uuid.nullable(),
 });
 export type Board = z.infer<typeof Board>;
 
@@ -249,28 +255,69 @@ export interface Presence {
 
 export const DocumentName = z.string().trim().min(1).max(LIMITS.documentName);
 
-/** Start uploading a PDF: the API answers with where to put the bytes. */
-export const CreateDocumentBody = z.object({
+/** Start uploading a book: the API answers with where to put the bytes. */
+export const CreateBookBody = z.object({
   name: DocumentName,
   bytes: z.number().int().positive().max(LIMITS.documentBytes),
   pages: z.number().int().positive().max(20_000),
 });
-export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
+export type CreateBookBody = z.infer<typeof CreateBookBody>;
 
-export const BoardDocument = z.object({
+/** How far you are in a book, from your notebook: pages read, the last one, cards due. */
+export const BookProgress = z.object({
+  read: z.number().int(),
+  last: z.number().int(),
+  cards: z.number().int(),
+  due: z.number().int(),
+});
+export type BookProgress = z.infer<typeof BookProgress>;
+
+export const Book = z.object({
   id: Uuid,
   name: z.string(),
   bytes: z.number().int(),
   pages: z.number().int(),
-  createdBy: Uuid,
+  ownerId: Uuid,
   createdAt: z.string(),
+  coverUrl: z.string().nullable(),
+  /** In your own library (else you read it through a board). */
+  mine: z.boolean(),
+  progress: BookProgress.nullable(),
 });
-export type BoardDocument = z.infer<typeof BoardDocument>;
+export type Book = z.infer<typeof Book>;
 
-export const DocumentUpload = z.object({ document: BoardDocument, uploadUrl: z.string() });
-export type DocumentUpload = z.infer<typeof DocumentUpload>;
+export const BookUpload = z.object({
+  book: Book,
+  uploadUrl: z.string(),
+  /** Send these with the upload (they're part of its signature). */
+  uploadHeaders: z.record(z.string(), z.string()),
+});
+export type BookUpload = z.infer<typeof BookUpload>;
 
-/** What the board's doc keeps about a PDF (DOC.documents). */
+export const RenameBookBody = z.object({ name: DocumentName });
+
+/** A book someone invited you to read with them: their book, in its reading room. */
+export const SharedBook = z.object({
+  roomId: Uuid,
+  ownerName: z.string(),
+  book: Book,
+});
+export type SharedBook = z.infer<typeof SharedBook>;
+
+/** Something you opened lately, for the sidebar: a drawing board or a book. */
+export const RecentItem = z.object({
+  kind: z.enum(['board', 'book']),
+  id: Uuid,
+  title: z.string(),
+  /** Where it opens: a board, your book, or a book's reading room. */
+  href: z.string(),
+  at: z.string(),
+  /** Someone else's: whose. */
+  ownerName: z.string().nullable(),
+});
+export type RecentItem = z.infer<typeof RecentItem>;
+
+/** What the board's doc keeps about a book on it (DOC.documents). */
 export interface DocumentMeta {
   name: string;
   pages: number;

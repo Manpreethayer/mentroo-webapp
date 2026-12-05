@@ -117,7 +117,7 @@ smtp_port = 55325
 [storage]
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
-file_size_limit = "100MiB"
+file_size_limit = "500MiB"
 
 # Locally, Supabase Storage stands in for S3 (the API talks to it over the S3 protocol). Hosted
 # environments use real S3 buckets with the same names.
@@ -128,7 +128,7 @@ allowed_mime_types = ["image/png", "image/jpeg", "image/gif", "image/webp", "ima
 
 [storage.buckets.documents]
 public = false
-file_size_limit = "100MiB"
+file_size_limit = "500MiB"
 allowed_mime_types = ["application/pdf"]
 
 [storage.buckets.recordings]

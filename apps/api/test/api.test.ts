@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { AuthUser } from '@mentroo/auth';
-import { boardMembers, boards, createDb, eq, sessions } from '@mentroo/db';
+import { boardMembers, boards, bookNotebooks, books, createDb, eq, sessions } from '@mentroo/db';
 import { testDatabase } from '@mentroo/db/testing';
-import { LIVE } from '@mentroo/shared';
+import { LIMITS, LIVE, NOTEBOOK } from '@mentroo/shared';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { buildApp } from '../src/app';
 import { endAbandonedSessions, eraseOldBoards } from '../src/cleanup';
 import { loadConfig } from '../src/config';
@@ -28,7 +29,10 @@ describe.skipIf(!pg)('api', async () => {
   const uploaded = new Map<string, Buffer>();
   const storage = {
     put: async () => {},
-    uploadUrl: async (_b: string, key: string) => `http://files.test/${key}?put`,
+    uploadUrl: async (_b: string, key: string) => ({
+      url: `http://files.test/${key}?put`,
+      headers: { 'content-type': 'application/pdf' },
+    }),
     peek: async (_b: string, key: string, first: number) => {
       const body = uploaded.get(key);
       return body ? { bytes: body.length, head: body.subarray(0, first) } : null;
@@ -134,7 +138,7 @@ describe.skipIf(!pg)('api', async () => {
     expect((await account()('DELETE', `/boards/${id}/forever`)).status).toBe(404);
     expect((await guest('DELETE', `/boards/${id}/forever`)).status).toBe(401);
     expect((await owner('DELETE', `/boards/${id}/forever`)).status).toBe(200);
-    expect(erased).toEqual([`boards/${id}/`, `boards/${id}/`, `boards/${id}/`]);
+    expect(erased).toEqual([`boards/${id}/`, `boards/${id}/`]);
     expect((await owner('POST', `/boards/${id}/restore`)).status).toBe(404);
   });
 
@@ -238,61 +242,174 @@ describe.skipIf(!pg)('api', async () => {
     expect((await theirs.guest('GET', `/boards/${theirs.id}`)).status).toBe(200);
   });
 
-  it('adds a PDF to a board: upload straight to storage, then checked', async () => {
-    const { owner, guest, id } = await boardWithGuest();
+  /** A book in someone's library, uploaded and checked. */
+  async function bookOf(
+    owner: ReturnType<typeof as>,
+    name = 'Physics',
+    pdf = Buffer.from('%PDF-1.7 a book'),
+  ) {
+    const { body: up } = await owner('POST', '/books', { name, bytes: pdf.length, pages: 12 });
+    uploaded.set(new URL(up.uploadUrl).pathname.slice(1), pdf);
+    expect((await owner('POST', `/books/${up.book.id}/ready`)).status).toBe(200);
+    return up.book.id as string;
+  }
+
+  it('keeps books in your library: straight to storage, then checked', async () => {
+    const me = account();
     const pdf = Buffer.from('%PDF-1.7 a small book');
-    const keyOf = (url: string) => new URL(url).pathname.slice(1);
+    const body = { name: 'Physics', bytes: pdf.length, pages: 12 };
 
-    // Guests can't add one while the board is view-only.
-    const body = { name: 'Physics.pdf', bytes: pdf.length, pages: 12 };
-    await owner('PATCH', `/boards/${id}/settings`, { everyoneCanDraw: false });
-    expect((await guest('POST', `/boards/${id}/documents`, body)).status).toBe(403);
+    // A library needs an account.
+    expect((await as(`guest:${randomUUID()}`)('POST', '/books', body)).body.error).toBe(
+      'sign_in_required',
+    );
 
-    const { status, body: up } = await owner('POST', `/boards/${id}/documents`, body);
+    const { status, body: up } = await me('POST', '/books', body);
     expect(status).toBe(200);
-    const ready = `/boards/${id}/documents/${up.document.id}/ready`;
-    // Nothing arrived yet; and nobody can read it until it's checked.
-    expect((await owner('POST', ready)).status).toBe(409);
-    expect((await guest('GET', `/boards/${id}/documents/${up.document.id}`)).status).toBe(404);
+    const ready = `/books/${up.book.id}/ready`;
+    // Nothing arrived yet, and it isn't listed or readable until it's checked.
+    expect((await me('POST', ready)).status).toBe(409);
+    expect((await me('GET', '/books')).body).toEqual([]);
+    expect((await me('GET', `/books/${up.book.id}`)).status).toBe(404);
 
-    uploaded.set(keyOf(up.uploadUrl), pdf);
-    // Only the person uploading finishes it.
-    expect((await guest('POST', ready)).status).toBe(404);
-    expect((await owner('POST', ready)).body).toMatchObject({ name: 'Physics.pdf', pages: 12 });
-    const read = await guest('GET', `/boards/${id}/documents/${up.document.id}`);
-    expect(read.status).toBe(200);
-    expect(read.body.url).toBeTruthy();
+    uploaded.set(new URL(up.uploadUrl).pathname.slice(1), pdf);
+    expect((await me('POST', ready)).body).toMatchObject({ name: 'Physics', mine: true });
+    expect((await me('GET', '/books')).body).toMatchObject([{ id: up.book.id, progress: null }]);
+    expect((await me('GET', `/books/${up.book.id}`)).body.url).toBeTruthy();
 
     // Not a PDF: refused, and removed.
-    const { body: fake } = await owner('POST', `/boards/${id}/documents`, body);
-    uploaded.set(keyOf(fake.uploadUrl), Buffer.from('<html>not a pdf</html>'));
-    expect((await owner('POST', `/boards/${id}/documents/${fake.document.id}/ready`)).status).toBe(
-      415,
+    const { body: fake } = await me('POST', '/books', body);
+    const fakeKey = new URL(fake.uploadUrl).pathname.slice(1);
+    uploaded.set(fakeKey, Buffer.from('<html>not a pdf</html>'));
+    expect((await me('POST', `/books/${fake.book.id}/ready`)).status).toBe(415);
+    expect(uploaded.has(fakeKey)).toBe(false);
+
+    // Too big: refused before any upload.
+    expect((await me('POST', '/books', { ...body, bytes: LIMITS.documentBytes + 1 })).status).toBe(
+      400,
     );
-    expect(uploaded.has(keyOf(fake.uploadUrl))).toBe(false);
 
-    // Too big for the plan's limit: refused before any upload.
-    expect(
-      (await owner('POST', `/boards/${id}/documents`, { ...body, bytes: 200 * 1024 * 1024 }))
-        .status,
-    ).toBe(400);
+    // Someone else can't read, rename or delete it.
+    const other = account();
+    expect((await other('GET', `/books/${up.book.id}`)).status).toBe(404);
+    expect((await other('DELETE', `/books/${up.book.id}`)).status).toBe(404);
+    expect((await me('PATCH', `/books/${up.book.id}`, { name: 'Physics II' })).status).toBe(200);
+    expect((await me('GET', '/books')).body[0].name).toBe('Physics II');
 
-    // The guest can't remove the host's PDF; the host can.
-    const path = `/boards/${id}/documents/${up.document.id}`;
-    expect((await guest('DELETE', path)).status).toBe(403);
-    expect((await owner('DELETE', path)).status).toBe(200);
-    expect((await guest('GET', path)).status).toBe(404);
-    expect(uploaded.has(keyOf(up.uploadUrl))).toBe(false);
+    expect((await me('DELETE', `/books/${up.book.id}`)).status).toBe(200);
+    expect((await me('GET', '/books')).body).toEqual([]);
   });
 
-  it('erases a board’s PDFs with the board', async () => {
-    const { owner, id } = await boardWithGuest();
-    await owner('DELETE', `/boards/${id}`);
+  it('reads a book together in its own room, not on a drawing board', async () => {
+    const ownerId = randomUUID();
+    const owner = as(`account:${ownerId}`);
+    const bookId = await bookOf(owner, 'Chemistry');
+    const { body: first } = await owner('POST', `/books/${bookId}/room`);
+    // One room per book: asking again gives the same one.
+    expect((await owner('POST', `/books/${bookId}/room`)).body.roomId).toBe(first.roomId);
+    const roomId = first.roomId as string;
+    const room = (await owner('GET', `/boards/${roomId}`)).body;
+    expect(room).toMatchObject({ kind: 'reading', bookId, title: 'Chemistry' });
+    // It isn't a drawing board: not on the Boards pages.
+    expect((await owner('GET', '/boards')).body.items).toEqual([]);
+
+    // Someone with the room's link reads the book with you; a stranger can't.
+    const guestId = randomUUID();
+    const guest = as(`guest:${guestId}`);
+    expect((await guest('GET', `/books/${bookId}`)).status).toBe(404);
+    await guest('POST', `/boards/${roomId}/join`, { token: invites.token(roomId, 1) });
+    expect((await guest('GET', `/books/${bookId}`)).body.book).toMatchObject({ mine: false });
+    expect((await account()('GET', `/books/${bookId}`)).status).toBe(404);
+    expect((await guest('GET', '/books/shared')).body).toMatchObject([
+      { roomId, book: { id: bookId } },
+    ]);
+    expect((await guest('GET', '/recents')).body).toMatchObject([
+      { kind: 'book', title: 'Chemistry', href: `/b/${roomId}` },
+    ]);
+
+    // Removed from the room: no longer.
+    expect((await owner('DELETE', `/boards/${roomId}/members/${guestId}`)).status).toBe(200);
+    expect((await guest('GET', `/books/${bookId}`)).status).toBe(404);
+
+    // Deleting the book closes its room for good.
+    expect((await owner('DELETE', `/books/${bookId}`)).status).toBe(200);
+    expect((await owner('GET', `/boards/${roomId}`)).status).toBe(404);
+  });
+
+  it('lists boards and books you opened lately, newest first', async () => {
+    const meId = randomUUID();
+    const me = as(`account:${meId}`);
+    const { body: board } = await me('POST', '/boards', { title: 'Maths' });
+    const bookId = await bookOf(me, 'History');
+    await me('GET', `/books/${bookId}`);
+    await me('GET', `/boards/${board.id}`);
+    expect((await me('GET', '/recents')).body).toMatchObject([
+      { kind: 'board', title: 'Maths', href: `/b/${board.id}` },
+      { kind: 'book', title: 'History', href: `/read/${bookId}` },
+    ]);
+    expect((await me('GET', '/recents?limit=1')).body).toHaveLength(1);
+  });
+
+  it('shows your progress and flashcards due in each book, from your notebook', async () => {
+    const me = account();
+    const meId = (await me('GET', '/me')).body.id as string;
+    const bookId = await bookOf(me);
+    const doc = new Y.Doc();
+    doc.getMap(NOTEBOOK.progress).set(bookId, { read: '1-10,20', last: 20, at: 1 });
+    const cards = doc.getMap(NOTEBOOK.cards);
+    cards.set('a', { doc: bookId, due: 0 });
+    cards.set('b', { doc: bookId, due: Date.now() + 86_400_000 });
+    cards.set('c', { doc: 'another-book', due: 0 });
     await db
-      .update(boards)
-      .set({ archivedAt: new Date(0) })
-      .where(eq(boards.id, id));
-    await eraseOldBoards(deps);
-    expect(erased.filter((p) => p === `boards/${id}/`)).toHaveLength(3);
+      .insert(bookNotebooks)
+      .values({ bookId, userId: meId, state: Y.encodeStateAsUpdate(doc) });
+    expect((await me('GET', '/books')).body[0].progress).toEqual({
+      read: 11,
+      last: 20,
+      cards: 2,
+      due: 1,
+    });
+  });
+
+  it('keeps a preview of the drawing for the board’s card', async () => {
+    const { owner, guest, ownerId, guestId, id } = await boardWithGuest();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const put = (who: string, body: Buffer, type = 'image/png') =>
+      app.inject({
+        method: 'PUT',
+        url: `/v1/boards/${id}/preview`,
+        headers: { authorization: `Bearer ${who}`, 'content-type': type },
+        payload: body,
+      });
+    expect((await owner('GET', '/boards')).body.items[0].previewUrl).toBeNull();
+    expect((await put(`account:${ownerId}`, Buffer.from('<svg/>'), 'image/png')).statusCode).toBe(
+      415,
+    );
+    expect((await put(`account:${ownerId}`, png)).statusCode).toBe(200);
+    expect((await owner('GET', '/boards')).body.items[0].previewUrl).toBeTruthy();
+    // Someone who can't draw can't change it.
+    await owner('PATCH', `/boards/${id}/settings`, { everyoneCanDraw: false });
+    expect((await put(`guest:${guestId}`, png)).statusCode).toBe(403);
+    void guest;
+  });
+
+  it('keeps a library within its space', async () => {
+    const meId = randomUUID();
+    const me = as(`account:${meId}`);
+    await bookOf(me);
+    // Fill the library: 21 more of the biggest books.
+    await db.insert(books).values(
+      Array.from({ length: 21 }, (_, i) => ({
+        ownerId: meId,
+        name: `Big ${i}`,
+        key: `k${i}`,
+        bytes: LIMITS.documentBytes,
+        pages: 1,
+        ready: true,
+      })),
+    );
+    const res = await me('POST', '/books', { name: 'One more', bytes: 100, pages: 1 });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('library_full');
   });
 });

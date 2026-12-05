@@ -17,15 +17,25 @@ export const LIMITS = {
   boardTitle: 80,
   imageBytes: 10 * 1024 * 1024,
   audioChunkBytes: 4 * 1024 * 1024,
-  /** A PDF opened on a board. Large textbooks with scans fit; whole libraries don't. */
-  documentBytes: 100 * 1024 * 1024,
+  /** A book (PDF). Big scanned textbooks fit; the browser uploads it straight to storage. */
+  documentBytes: 500 * 1024 * 1024,
+  /** Books brought onto one board at a time. */
   documentsPerBoard: 30,
   documentName: 120,
+  /** Boards and books in the sidebar's Recent (the rest are on their own pages). */
+  recents: 50,
+  /** Books in one person's library, and the space they may take together. */
+  booksPerUser: 500,
+  libraryBytes: 10 * 1024 * 1024 * 1024,
+  /** A board's preview on its card. */
+  previewBytes: 300 * 1024,
+  /** A book's cover: page one, small. */
+  coverBytes: 400 * 1024,
 } as const;
 
 /**
- * A person's own notebook on a board: a second Yjs doc, named `<boardId>.<userId>`, that only
- * they can open (see `notebookName`).
+ * A person's own notebook on a book: a Yjs doc, named `<bookId>.<userId>`, that only they can
+ * open (see `notebookName`). The same whether they read alone or on a board.
  */
 export const NOTEBOOK = {
   /** Y.Map<markId, ReaderMark>: marks only you see. */
@@ -38,7 +48,7 @@ export const NOTEBOOK = {
   bookmarks: 'bookmarks',
 } as const;
 
-export const notebookName = (boardId: string, userId: string) => `${boardId}.${userId}`;
+export const notebookName = (bookId: string, userId: string) => `${bookId}.${userId}`;
 
 /** The Yjs document layout every client and the server agree on. */
 export const DOC = {
@@ -46,7 +56,7 @@ export const DOC = {
   elements: 'elements',
   /** Y.Map<fileId, { mimeType, created }> — bytes are fetched from the API. */
   files: 'files',
-  /** Y.Map<documentId, DocumentMeta>: PDFs on the board (bytes are fetched from the API). */
+  /** Y.Map<bookId, DocumentMeta>: books brought onto the board (the API keeps who may read them). */
   documents: 'documents',
   /** Y.Map<markId, ReaderMark>: highlights and pen marks on PDF pages, everyone's. */
   marks: 'marks',

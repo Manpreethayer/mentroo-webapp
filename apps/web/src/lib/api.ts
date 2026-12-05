@@ -1,18 +1,20 @@
 import type {
   Board,
-  BoardDocument,
   BoardListQuery,
   BoardSummary,
-  CreateDocumentBody,
-  DocumentUpload,
+  Book,
+  BookUpload,
+  CreateBookBody,
   IceServer,
   Me,
   Page,
+  RecentItem,
   Replay,
   ReplayUpdates,
   Session,
   SessionListItem,
   SfuDescription,
+  SharedBook,
 } from '@mentroo/shared';
 import { env } from './env';
 import { sampleServerTime } from './server-clock';
@@ -72,6 +74,8 @@ async function request<T>(
 export const api = {
   deleteAccount: () => request('DELETE', '/me'),
   me: () => request<Me>('GET', '/me'),
+  /** Boards and books you opened lately (the sidebar's Recent). */
+  recents: () => request<RecentItem[]>('GET', '/recents'),
   updateMe: (displayName: string) => request<Me>('PATCH', '/me', { displayName }),
 
   boards: (params: BoardListQuery = {}) =>
@@ -79,6 +83,9 @@ export const api = {
   /** Every replay across your boards and the ones shared with you. */
   replays: (cursor?: string) =>
     request<Page<SessionListItem>>('GET', `/sessions${pageQuery(cursor)}`),
+  /** The board's card picture (see board-preview.ts). */
+  boardPreview: (boardId: string, image: Blob) =>
+    request('PUT', `/boards/${boardId}/preview`, image),
   createBoard: (title: string) => request<BoardSummary>('POST', '/boards', { title }),
   renameBoard: (id: string, title: string) => request('PATCH', `/boards/${id}`, { title }),
   archiveBoard: (id: string) => request('DELETE', `/boards/${id}`),
@@ -123,15 +130,20 @@ export const api = {
       `/boards/${boardId}/files/${encodeURIComponent(fileId)}`,
     ),
 
-  documents: {
-    create: (boardId: string, body: CreateDocumentBody) =>
-      request<DocumentUpload>('POST', `/boards/${boardId}/documents`, body),
-    ready: (boardId: string, documentId: string) =>
-      request<BoardDocument>('POST', `/boards/${boardId}/documents/${documentId}/ready`),
-    url: (boardId: string, documentId: string) =>
-      request<{ url: string }>('GET', `/boards/${boardId}/documents/${documentId}`),
-    remove: (boardId: string, documentId: string) =>
-      request('DELETE', `/boards/${boardId}/documents/${documentId}`),
+  books: {
+    /** Your library. */
+    list: () => request<Book[]>('GET', '/books'),
+    create: (body: CreateBookBody) => request<BookUpload>('POST', '/books', body),
+    ready: (id: string) => request<Book>('POST', `/books/${id}/ready`),
+    setCover: (id: string, image: Blob) => request('PUT', `/books/${id}/cover`, image),
+    /** A book you may read (yours, or on a board you're on), and where to read it from. */
+    get: (id: string) => request<{ book: Book; url: string }>('GET', `/books/${id}`),
+    rename: (id: string, name: string) => request('PATCH', `/books/${id}`, { name }),
+    remove: (id: string) => request('DELETE', `/books/${id}`),
+    /** The book's reading room (made the first time): read it with others there. */
+    room: (id: string) => request<{ roomId: string }>('POST', `/books/${id}/room`),
+    /** Books other people invited you to read with them. */
+    shared: () => request<SharedBook[]>('GET', '/books/shared'),
   },
 
   media: {

@@ -6,10 +6,12 @@ import {
   boardDocs,
   boardMembers,
   boards,
+  bookNotebooks,
+  bookReadableBy,
+  books,
   createDb,
   eq,
   isNull,
-  notebooks,
   sessions,
   sessionUpdates,
   sql,
@@ -159,8 +161,17 @@ const server = new Server(
       }
       const name = parseName(documentName);
       if (!name) throw new Error('not_found');
-      // Your own notebook, and only yours.
-      if (name.kind === 'notebook' && name.userId !== user.id) throw new Error('not_found');
+      if (name.kind === 'notebook') {
+        // Your own notebook, on a book you may read (yours, or on a board you're on). Yours to
+        // write, even on a view-only board.
+        if (name.userId !== user.id) throw new Error('not_found');
+        const [book] = await db
+          .select({ id: books.id })
+          .from(books)
+          .where(and(eq(books.id, name.bookId), bookReadableBy(user.id)));
+        if (!book) throw new Error('not_found');
+        return { user, role: 'participant' };
+      }
       const here = server.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0;
       const [member] = await db
         .select({ role: boardMembers.role, everyoneCanDraw: boards.everyoneCanDraw })
@@ -174,8 +185,6 @@ const server = new Server(
           ),
         );
       if (!member) throw new Error('not_found');
-      // A notebook is yours to write, even on a view-only board.
-      if (name.kind === 'notebook') return { user, role: member.role };
       // One crowded board mustn't slow the server for every other. The host always gets in.
       if (here >= LIMITS.peoplePerBoard && member.role !== 'owner')
         throw Object.assign(new Error('board_full'), { reason: 'board_full' });
@@ -203,9 +212,9 @@ const server = new Server(
       const name = parseName(documentName);
       if (name?.kind === 'notebook') {
         const [row] = await db
-          .select({ state: notebooks.state })
-          .from(notebooks)
-          .where(and(eq(notebooks.boardId, name.boardId), eq(notebooks.userId, name.userId)));
+          .select({ state: bookNotebooks.state })
+          .from(bookNotebooks)
+          .where(and(eq(bookNotebooks.bookId, name.bookId), eq(bookNotebooks.userId, name.userId)));
         if (row) Y.applyUpdate(document, row.state);
         return document;
       }
@@ -239,14 +248,14 @@ const server = new Server(
       const name = parseName(documentName);
       if (name?.kind === 'notebook') {
         await db
-          .insert(notebooks)
-          .values({ boardId: name.boardId, userId: name.userId, state, updatedAt: new Date() })
+          .insert(bookNotebooks)
+          .values({ bookId: name.bookId, userId: name.userId, state, updatedAt: new Date() })
           .onConflictDoUpdate({
-            target: [notebooks.boardId, notebooks.userId],
+            target: [bookNotebooks.bookId, bookNotebooks.userId],
             set: { state, updatedAt: sql`now()` },
           })
           .catch((err: { code?: string }) => {
-            // The board was erased meanwhile, and its notebooks with it.
+            // The book was deleted meanwhile, and its notebooks with it.
             if (err.code !== '23503') throw err;
           });
         return;
@@ -292,20 +301,8 @@ sub.on('message', (channel, raw) => {
   })().catch((err) => log('signal failed', { err: String(err) }));
 });
 
-/** Shut the notebooks open on a board (one person's, or everyone's). */
-function closeNotebooks(boardId: string, userId?: string) {
-  for (const [name, doc] of server.hocuspocus.documents) {
-    const n = parseName(name);
-    if (n?.kind !== 'notebook' || n.boardId !== boardId || (userId && n.userId !== userId))
-      continue;
-    for (const conn of doc.getConnections()) conn.close({ code: 4403, reason: 'removed' });
-  }
-}
-
 /** The owner's actions on people, applied to this instance's connections. */
 function people(sig: PeopleSignal) {
-  if (sig.action === 'remove') closeNotebooks(sig.boardId, sig.userId);
-  if (sig.action === 'deleted') closeNotebooks(sig.boardId);
   const doc = server.hocuspocus.documents.get(sig.boardId);
   if (!doc) return;
   if (sig.action === 'mute')

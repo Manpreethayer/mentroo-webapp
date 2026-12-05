@@ -49,7 +49,7 @@ const SHAPES: { type: ToolType; label: string; key: string; icon: LucideIcon }[]
   { type: 'ellipse', label: 'Ellipse', key: 'O', icon: Circle },
   { type: 'arrow', label: 'Arrow', key: 'A', icon: MoveUpRight },
   { type: 'line', label: 'Line', key: 'L', icon: Minus },
-  { type: 'frame', label: 'Frame (a slide)', key: 'F', icon: Frame },
+  { type: 'frame', label: 'Frame', key: 'F', icon: Frame },
 ];
 
 /** Tools with nothing in the style panel (it shows for a selection or the other tools). */
@@ -349,12 +349,7 @@ export function ToolDock({
           own palette button). */}
       {!mobile && stylable && <StyleToggle open={styleOpen} onToggle={toggleStyle} />}
       <Dock mobile={mobile}>
-        <ToolButton
-          label="Keep selected tool active after drawing"
-          keyHint="Q"
-          active={locked}
-          onClick={toggleLock}
-        >
+        <ToolButton label="Tool lock" keyHint="Q" active={locked} onClick={toggleLock}>
           {locked ? <Lock /> : <LockOpen />}
         </ToolButton>
         {!mobile && <Divider />}
@@ -536,7 +531,7 @@ export function ToolDock({
             }}
           >
             <DropdownMenuItem onSelect={() => choose('embeddable')}>
-              <Globe /> Web embed
+              <Globe /> Embed
               <span className="ml-auto text-muted-foreground text-xs">YouTube, Figma…</span>
             </DropdownMenuItem>
             <DropdownMenuItem

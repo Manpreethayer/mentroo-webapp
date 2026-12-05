@@ -135,7 +135,6 @@ export function CardEditor({
 /** Your flashcards for this PDF: how many are due, study them, edit or remove one. */
 export function CardsTab({
   cards,
-  page,
   onNew,
   onEdit,
   onDelete,
@@ -143,7 +142,6 @@ export function CardsTab({
   onGo,
 }: {
   cards: [string, Flashcard][];
-  page: number;
   onNew: () => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
@@ -163,7 +161,7 @@ export function CardsTab({
           <Layers /> {due ? `Study ${due} ${due === 1 ? 'card' : 'cards'}` : 'Nothing due'}
         </Button>
         <Button size="sm" variant="outline" onClick={onNew}>
-          <Plus /> New card for page {page}
+          <Plus /> New card
         </Button>
       </div>
       {cards.length === 0 ? (

@@ -97,12 +97,12 @@ const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDat
 type View = 'list' | 'grid';
 const VIEW_KEY = 'mentroo:boards-view';
 
-/** One of the dashboard's board lists, as rows (default) or cards, a page at a time. */
+/** One of the dashboard's board lists, as cards (default) or rows, a page at a time. */
 export function BoardList({ scope }: { scope: BoardScope }) {
   const newBoard = useNewBoard();
-  const [view, setView] = useState<View>('list');
+  const [view, setView] = useState<View>('grid');
   useEffect(() => {
-    if (localStorage.getItem(VIEW_KEY) === 'grid') setView('grid');
+    if (localStorage.getItem(VIEW_KEY) === 'list') setView('list');
   }, []);
   const changeView = (v: View) => {
     setView(v);
@@ -137,8 +137,8 @@ export function BoardList({ scope }: { scope: BoardScope }) {
             <legend className="sr-only">View</legend>
             {(
               [
-                ['list', List, 'List'],
                 ['grid', LayoutGrid, 'Cards'],
+                ['list', List, 'List'],
               ] as const
             ).map(([v, Icon, label]) => (
               <button
@@ -165,11 +165,19 @@ export function BoardList({ scope }: { scope: BoardScope }) {
       </div>
 
       {boards === null ? (
-        <div className="grid gap-2">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-14 rounded-lg" />
-          ))}
-        </div>
+        view === 'grid' ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-7">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="aspect-[16/10] rounded-xl" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid gap-2">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-14 rounded-lg" />
+            ))}
+          </div>
+        )
       ) : boards.length === 0 ? (
         <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
           <h2 className="font-medium">{copy.empty}</h2>
@@ -202,7 +210,7 @@ export function BoardList({ scope }: { scope: BoardScope }) {
           </ul>
         </div>
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-7">
           {boards.map((b) => (
             <BoardTile
               key={b.id}
@@ -286,36 +294,66 @@ function BoardRow(props: ItemProps) {
   );
 }
 
+/** A board as a card: a picture of its drawing, then its name and how it's been used. */
 function BoardTile(props: ItemProps) {
   const { board, scope } = props;
   const actions = useBoardActions(props);
   const date = scope === 'deleted' ? when(board.deletedAt) : when(board.lastSessionAt);
+  const open = scope !== 'deleted';
+  const meta = [
+    board.ownerName ? `${board.ownerName}’s board` : null,
+    scope === 'deleted' ? (date ? `Deleted ${date}` : null) : recordingsText(board.sessionCount),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const picture = (
+    <span
+      className={cn(
+        'relative block aspect-[16/10] overflow-hidden rounded-xl border shadow-xs transition-[box-shadow,transform]',
+        open && 'group-hover:-translate-y-0.5 group-hover:shadow-md',
+        board.previewUrl ? 'bg-[#fcfbf8]' : 'canvas-dots bg-muted/50',
+      )}
+    >
+      {board.previewUrl ? (
+        // biome-ignore lint/performance/noImgElement: a signed storage URL, not a page asset
+        <img src={board.previewUrl} alt="" className="size-full object-contain p-2" />
+      ) : (
+        <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
+          <Initial title={board.title} />
+          <span className="text-xs">Nothing drawn yet</span>
+        </span>
+      )}
+    </span>
+  );
   return (
-    <li className="group relative flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs transition-shadow hover:shadow-md">
-      <div className="flex items-start gap-3">
-        <Initial title={board.title} />
+    <li className="group relative">
+      {open ? (
+        <Link
+          href={`/b/${board.id}`}
+          className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {picture}
+        </Link>
+      ) : (
+        picture
+      )}
+      <div className="mt-2.5 flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          {scope !== 'deleted' ? (
-            <Link
-              href={`/b/${board.id}`}
-              className="block truncate font-medium after:absolute after:inset-0"
-            >
+          {open ? (
+            <Link href={`/b/${board.id}`} className="block truncate font-medium text-sm">
               {board.title}
             </Link>
           ) : (
-            <span className="block truncate font-medium">{board.title}</span>
+            <span className="block truncate font-medium text-sm">{board.title}</span>
           )}
-          <span className="block truncate text-muted-foreground text-xs">
-            {board.ownerName ? `${board.ownerName}’s board` : recordingsText(board.sessionCount)}
+          <span className="flex items-center gap-2 truncate text-muted-foreground text-xs">
+            <span className="flex shrink-0 items-center gap-1">
+              <Users className="size-3" /> {board.memberCount}
+            </span>
+            <span className="truncate">{meta}</span>
           </span>
         </div>
-        <div className="relative z-10 flex items-center gap-1">{actions.controls}</div>
-      </div>
-      <div className="mt-auto flex items-center gap-3 text-muted-foreground text-xs">
-        <span className="flex items-center gap-1">
-          <Users className="size-3.5" /> {board.memberCount}
-        </span>
-        {date && <span>{scope === 'deleted' ? `Deleted ${date}` : `Last recorded ${date}`}</span>}
+        <div className="-mt-0.5 flex shrink-0 items-center gap-1">{actions.controls}</div>
       </div>
       {actions.dialogs}
     </li>
@@ -448,7 +486,7 @@ function useBoardActions({ board, scope, onGone, onChanged }: ItemProps) {
             variant="ghost"
             size="icon-sm"
             aria-label={`Erase ${board.title} for good`}
-            title="Erase for good"
+            title="Erase"
             onClick={() => setConfirming(true)}
           >
             <Trash2 />
@@ -487,7 +525,7 @@ function useBoardActions({ board, scope, onGone, onChanged }: ItemProps) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={copyLink}>
-              <Copy /> Copy invite link
+              <Copy /> Copy link
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={() => {
@@ -499,7 +537,7 @@ function useBoardActions({ board, scope, onGone, onChanged }: ItemProps) {
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}>
-              <Trash2 /> Delete board
+              <Trash2 /> Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

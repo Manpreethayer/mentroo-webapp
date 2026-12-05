@@ -177,7 +177,7 @@ function NamePrompt({ onSubmit }: { onSubmit: (name: string) => Promise<void> })
           <CardFooter className="flex-col gap-2">
             <Button type="submit" size="lg" className="h-10 w-full" disabled={busy || !name.trim()}>
               {busy && <Spinner />}
-              Join the board
+              Join
             </Button>
             <p className="text-center text-muted-foreground text-xs">No account needed.</p>
           </CardFooter>

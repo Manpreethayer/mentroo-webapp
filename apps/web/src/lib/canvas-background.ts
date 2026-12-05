@@ -7,7 +7,7 @@ import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
  * to our ink-navy background: #f9fdff renders as #101416 (the filter can't go darker than
  * that, so true navy is out of reach). Light mode gets our paper tone.
  */
-const PAPER = '#fcfbf8';
+export const PAPER = '#fcfbf8';
 const FOR_DARK = '#f9fdff';
 /** Only replace Excalidraw's default or our own; never a background someone picked. */
 const OURS = new Set(['#ffffff', '#fff', PAPER, FOR_DARK]);

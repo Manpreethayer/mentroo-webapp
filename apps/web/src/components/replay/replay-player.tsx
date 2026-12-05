@@ -412,7 +412,7 @@ export function ReplayPlayer({ boardId, sessionId }: { boardId: string; sessionI
               reading.full ? 'absolute inset-0 z-10' : 'w-[46%] min-w-80 shrink-0 border-l'
             }
           >
-            <ReplayReader boardId={boardId} reading={reading} />
+            <ReplayReader reading={reading} />
           </div>
         )}
       </div>

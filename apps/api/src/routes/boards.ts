@@ -23,7 +23,8 @@ import { decodeCursor, encodeCursor, toPage } from '../pages';
 const Params = z.object({ id: Uuid });
 
 export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db, invites, config } = app.deps;
+  const { db, invites, config, storage } = app.deps;
+  const previewUrl = (key: string) => storage.signedUrl(config.S3_BUCKET_FILES, key, 6 * 3600);
   const view = (board: typeof boards.$inferSelect, role: 'owner' | 'participant') =>
     boardView(db, { invites, webUrl: config.WEB_URL }, board, role);
 
@@ -50,7 +51,9 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
           : scope === 'shared'
             ? sql`coalesce(${boards.lastSessionAt}, ${boardMembers.joinedAt})`
             : sql`coalesce(${boards.lastSessionAt}, ${boards.savedAt})`;
-      const scoped =
+      const scoped = and(
+        // Reading rooms live with books, not on the boards pages.
+        eq(boards.kind, 'board'),
         scope === 'shared'
           ? and(
               eq(boardMembers.userId, user.id),
@@ -63,7 +66,8 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
                 eq(boards.ownerId, user.id),
                 isNotNull(boards.savedAt),
                 isNull(boards.archivedAt),
-              );
+              ),
+      );
       // A literal match: % and _ in what was typed aren't wildcards.
       const q = req.query.q?.replace(/[\\%_]/g, (c) => `\\${c}`);
       const base = db
@@ -74,6 +78,7 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
           createdAt: boards.createdAt,
           lastSessionAt: boards.lastSessionAt,
           archivedAt: boards.archivedAt,
+          previewKey: boards.previewKey,
           sort: sql<string>`${sortKey}::text`,
           // Written out by hand: inside a select list Drizzle drops the table from column
           // names, so `sessions.board_id = boards.id` would compare the subquery with itself.
@@ -102,16 +107,19 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
       const page = toPage(rows, limit, (r) => encodeCursor(r.sort, r.id));
       return {
         nextCursor: page.nextCursor,
-        items: page.items.map((r) => ({
-          id: r.id,
-          title: r.title,
-          savedAt: (r.savedAt ?? r.createdAt).toISOString(),
-          lastSessionAt: r.lastSessionAt?.toISOString() ?? null,
-          sessionCount: r.sessionCount,
-          memberCount: r.memberCount,
-          ownerName: scope === 'shared' ? r.ownerName : null,
-          deletedAt: r.archivedAt?.toISOString() ?? null,
-        })),
+        items: await Promise.all(
+          page.items.map(async (r) => ({
+            id: r.id,
+            title: r.title,
+            savedAt: (r.savedAt ?? r.createdAt).toISOString(),
+            lastSessionAt: r.lastSessionAt?.toISOString() ?? null,
+            sessionCount: r.sessionCount,
+            memberCount: r.memberCount,
+            ownerName: scope === 'shared' ? r.ownerName : null,
+            deletedAt: r.archivedAt?.toISOString() ?? null,
+            previewUrl: r.previewKey ? await previewUrl(r.previewKey) : null,
+          })),
+        ),
       };
     },
   );
@@ -144,7 +152,44 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
         memberCount: 1,
         ownerName: null,
         deletedAt: null,
+        previewUrl: null,
       };
+    },
+  );
+
+  /**
+   * A small picture of the drawing for the board's card. The browser draws it (the server has
+   * no renderer) and sends it after changes settle; anyone who can draw on the board may.
+   */
+  app.put(
+    '/boards/:id/preview',
+    {
+      onRequest: app.authenticateGuest,
+      bodyLimit: LIMITS.previewBytes,
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: { params: Params },
+    },
+    async (req) => {
+      const user = currentUser(req);
+      const { board, role } = await requireBoard(db, req.params.id, user.id);
+      if (role !== 'owner' && !board.everyoneCanDraw)
+        throw new HttpError(403, 'view_only', 'The board is view-only right now.');
+      const mime = (req.headers['content-type'] ?? '').split(';')[0] ?? '';
+      const body = req.body as Buffer;
+      const ok =
+        Buffer.isBuffer(body) &&
+        ((mime === 'image/png' && body[0] === 0x89 && body[1] === 0x50) ||
+          (mime === 'image/webp' && body.subarray(8, 12).toString('latin1') === 'WEBP') ||
+          (mime === 'image/jpeg' && body[0] === 0xff && body[1] === 0xd8));
+      if (!ok) throw new HttpError(415, 'unsupported', 'A preview is a PNG, WebP or JPEG image.');
+      // Under the board's folder, so it's erased with the board.
+      const key = `boards/${board.id}/preview`;
+      await storage.put(config.S3_BUCKET_FILES, key, body, mime);
+      await db
+        .update(boards)
+        .set({ previewKey: key, previewAt: new Date() })
+        .where(eq(boards.id, board.id));
+      return { ok: true };
     },
   );
 
@@ -259,6 +304,11 @@ export const boardRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const user = currentUser(req);
       const { board, role } = await requireBoard(db, req.params.id, user.id);
+      // For the sidebar's Recent.
+      await db
+        .update(boardMembers)
+        .set({ openedAt: new Date() })
+        .where(and(eq(boardMembers.boardId, board.id), eq(boardMembers.userId, user.id)));
       return view(board, role);
     },
   );

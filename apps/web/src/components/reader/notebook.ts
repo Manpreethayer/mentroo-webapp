@@ -9,18 +9,19 @@ import { keepLocally } from '@/lib/local-boards';
 import { accessToken } from '@/lib/supabase';
 
 /**
- * Your own notebook on this board: marks only you see, how far you've read, your flashcards.
- * A Yjs doc like the board's, kept in this browser too (works offline, opens at once) and synced
- * to your other devices. Nobody else can open it, so it's yours even on a view-only board.
+ * Your own notebook on a book: marks only you see, notes, how far you've read, flashcards,
+ * bookmarks. The same whether you read alone or on a board. A Yjs doc like a board's, kept in
+ * this browser too (works offline, opens at once) and synced to your other devices. Nobody else
+ * can open it, so it's yours even on a view-only board.
  */
-export function useNotebook(boardId: string, userId: string) {
+export function useNotebook(bookId: string, userId: string) {
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   useEffect(() => {
     const d = new Y.Doc();
-    const local = keepLocally(userId, `${boardId}.notebook`, d);
+    const local = keepLocally(userId, `${bookId}.notebook`, d);
     const provider = new HocuspocusProvider({
       url: env.collabUrl,
-      name: notebookName(boardId, userId),
+      name: notebookName(bookId, userId),
       document: d,
       token: async () => (await accessToken()) ?? '',
     });
@@ -31,6 +32,6 @@ export function useNotebook(boardId: string, userId: string) {
       d.destroy();
       setDoc(null);
     };
-  }, [boardId, userId]);
+  }, [bookId, userId]);
   return doc;
 }

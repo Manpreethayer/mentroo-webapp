@@ -59,11 +59,13 @@ export async function closeBoards({ db, redis }: Pick<Deps, 'db' | 'redis'>, boa
     );
 }
 
-/** Erase a board for good: its files, PDFs and recordings, then every row about it. */
-export async function eraseBoard({ db, storage, config }: Deps, boardId: string) {
+/** Erase a board for good: its files and recordings (books belong to their owners), then every row about it. */
+export async function eraseBoard(
+  { db, storage, config }: Pick<Deps, 'db' | 'storage' | 'config'>,
+  boardId: string,
+) {
   await storage.deletePrefix(config.S3_BUCKET_FILES, `boards/${boardId}/`);
   await storage.deletePrefix(config.S3_BUCKET_RECORDINGS, `boards/${boardId}/`);
-  await storage.deletePrefix(config.S3_BUCKET_DOCUMENTS, `boards/${boardId}/`);
   await db.delete(boards).where(eq(boards.id, boardId));
 }
 

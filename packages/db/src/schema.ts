@@ -42,6 +42,13 @@ export const boards = pgTable(
       .references(() => profiles.id, { onDelete: 'cascade' }),
     title: text('title').notNull(),
     /**
+     * `board`: a drawing board. `reading`: a room for reading one book together (the call,
+     * people, follow and recording of a board, with the book instead of a canvas).
+     */
+    kind: text('kind', { enum: ['board', 'reading'] })
+      .notNull()
+      .default('board'),
+    /**
      * When the owner named it and put it on their dashboard. Null for a quick board, e.g. one
      * started from the landing page, until they save it.
      */
@@ -57,6 +64,9 @@ export const boards = pgTable(
     lastSessionAt: timestamp('last_session_at', { withTimezone: true }),
     /** Set while the owner is a guest: the board is deleted after this unless they sign in. */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
+    /** A small picture of the drawing, for the board's card (sent by a browser that drew). */
+    previewKey: text('preview_key'),
+    previewAt: timestamp('preview_at', { withTimezone: true }),
   },
   (t) => [
     index('boards_owner_idx').on(t.ownerId),
@@ -85,10 +95,13 @@ export const boardMembers = pgTable(
       .references(() => profiles.id, { onDelete: 'cascade' }),
     role: text('role').$type<BoardRole>().notNull(),
     joinedAt: createdAt(),
+    /** When they last opened it: the sidebar's Recent. */
+    openedAt: timestamp('opened_at', { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.boardId, t.userId] }),
     index('board_members_user_idx').on(t.userId),
+    index('board_members_recent_idx').on(t.userId, t.openedAt),
   ],
 );
 
@@ -100,24 +113,6 @@ export const boardDocs = pgTable('board_docs', {
   state: bytea('state').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
-
-/**
- * Each person's own notebook on a board: their private marks, reading progress and flashcards
- * (a Yjs doc, like the board's, that only they open). Gone with the board; kept if they're
- * removed, so it's back if they're invited again.
- */
-export const notebooks = pgTable(
-  'notebooks',
-  {
-    boardId: uuid('board_id')
-      .notNull()
-      .references(() => boards.id, { onDelete: 'cascade' }),
-    userId: uuid('user_id').notNull(),
-    state: bytea('state').notNull(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.boardId, t.userId] }), index('notebooks_user_idx').on(t.userId)],
-);
 
 /** Images on a board. The element stores `fileId`; the bytes live in object storage. */
 export const boardFiles = pgTable(
@@ -136,26 +131,70 @@ export const boardFiles = pgTable(
 );
 
 /**
- * PDFs (books, notes, papers) opened on a board. The browser uploads the file straight to
- * storage with a signed URL; `ready` turns true once the API has checked what arrived. The
- * board's Yjs doc lists the ready ones, with everyone's marks and bookmarks.
+ * Books (PDFs: textbooks, notes, papers) in someone's library. The browser uploads the file
+ * straight to storage with a signed URL; `ready` turns true once the API has checked what
+ * arrived. A cover (page one, small) sits beside it, for the library page.
  */
-export const boardDocuments = pgTable(
-  'board_documents',
+export const books = pgTable(
+  'books',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    boardId: uuid('board_id')
+    ownerId: uuid('owner_id')
       .notNull()
-      .references(() => boards.id, { onDelete: 'cascade' }),
+      .references(() => profiles.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     key: text('key').notNull(),
+    coverKey: text('cover_key'),
     bytes: integer('bytes').notNull(),
     pages: integer('pages').notNull(),
     ready: boolean('ready').notNull().default(false),
-    createdBy: uuid('created_by').notNull(),
+    createdAt: createdAt(),
+    /** When its owner last opened it: the sidebar's Recent. */
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+  },
+  (t) => [index('books_owner_idx').on(t.ownerId, t.createdAt)],
+);
+
+/**
+ * A book brought onto a board to read together. Everyone on the board can then read it, and
+ * the board's Yjs doc holds the shared marks and bookmarks on it.
+ */
+export const boardBooks = pgTable(
+  'board_books',
+  {
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    addedBy: uuid('added_by').notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index('board_documents_board_idx').on(t.boardId)],
+  (t) => [
+    primaryKey({ columns: [t.boardId, t.bookId] }),
+    index('board_books_book_idx').on(t.bookId),
+  ],
+);
+
+/**
+ * Each person's own notebook on a book: their private marks, notes, progress, flashcards and
+ * bookmarks (a Yjs doc only they open). The same whether they read alone or on a board.
+ */
+export const bookNotebooks = pgTable(
+  'book_notebooks',
+  {
+    bookId: uuid('book_id')
+      .notNull()
+      .references(() => books.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
+    state: bytea('state').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bookId, t.userId] }),
+    index('book_notebooks_user_idx').on(t.userId),
+  ],
 );
 
 /**

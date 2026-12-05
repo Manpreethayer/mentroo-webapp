@@ -166,8 +166,8 @@ export function MarkCard({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="Make a flashcard"
-          title="Make a flashcard"
+          aria-label="Flashcard"
+          title="Flashcard"
           onClick={onFlashcard}
         >
           <Layers />
@@ -176,8 +176,8 @@ export function MarkCard({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Remove highlight"
-            title="Remove highlight"
+            aria-label="Remove"
+            title="Remove"
             onClick={onDelete}
           >
             <Trash2 />
@@ -295,10 +295,10 @@ export function NotesTab({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={exportMd}>
-              <Download /> Download as Markdown
+              <Download /> Download
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void copy()}>
-              <Copy /> Copy as text
+              <Copy /> Copy
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

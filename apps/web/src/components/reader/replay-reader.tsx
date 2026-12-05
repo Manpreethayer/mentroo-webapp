@@ -4,26 +4,26 @@ import { BookOpen } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Spinner } from '@/components/ui/spinner';
-import { loadBoardPdf } from '@/lib/pdf';
+import { loadBook } from '@/lib/pdf';
 import { PdfPage, type Size } from './pdf-page';
 import type { ReplayReading } from './reading';
 
 /** The page the host had open, with the marks on it at that moment. */
-export function ReplayReader({ boardId, reading }: { boardId: string; reading: ReplayReading }) {
+export function ReplayReader({ reading }: { reading: ReplayReading }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [gone, setGone] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setPdf(null);
     setGone(false);
-    loadBoardPdf(boardId, reading.doc).then(
+    loadBook(reading.doc).then(
       (p) => !cancelled && setPdf(p),
       () => !cancelled && setGone(true),
     );
     return () => {
       cancelled = true;
     };
-  }, [boardId, reading.doc]);
+  }, [reading.doc]);
 
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ w: 0, h: 0 });

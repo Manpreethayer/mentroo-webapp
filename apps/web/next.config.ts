@@ -22,12 +22,14 @@ const csp = [
   // wasm: the PDF reader decodes some scanned images with WebAssembly.
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${turnstile}${dev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  // storage: book covers in the library.
+  `img-src 'self' data: blob: ${storage}`,
   "font-src 'self' data:",
   `media-src 'self' blob: ${storage}`,
   "worker-src 'self' blob:",
   // libraries.excalidraw.com: shape libraries people install from Excalidraw's Library panel.
-  `connect-src 'self' ${api} ${collab} ${supabase} ${storage} ${turnstile} https://libraries.excalidraw.com${dev ? ' ws:' : ''}`,
+  // blob: the PDF reader opens a book you're adding from the file itself.
+  `connect-src 'self' blob: ${api} ${collab} ${supabase} ${storage} ${turnstile} https://libraries.excalidraw.com${dev ? ' ws:' : ''}`,
   // Web embeds on boards (YouTube, Figma…): see src/lib/embeds.ts.
   `frame-src ${turnstile} ${EMBED_FRAME_SRC.join(' ')}`,
   "object-src 'none'",

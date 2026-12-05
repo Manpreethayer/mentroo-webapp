@@ -5,11 +5,13 @@ import { HocuspocusProvider } from '@hocuspocus/provider';
 import {
   and,
   asc,
+  boardBooks,
   boardMembers,
   boards,
+  bookNotebooks,
+  books,
   createDb,
   eq,
-  notebooks,
   profiles,
   sessions,
   sessionUpdates,
@@ -184,27 +186,45 @@ describe.skipIf(!pg)('two collab servers', () => {
     expect(r.events).toEqual([]);
   });
 
-  it('keeps each notebook private, writable on a view-only board, and saved', async () => {
-    await db.update(boards).set({ everyoneCanDraw: false }).where(eq(boards.id, boardId));
-    const mine = notebookName(boardId, ravi);
-
-    // Someone else's notebook doesn't open, not even for the host.
-    const snoop = connect(host, PORTS[0], mine);
-    let refused = false;
-    snoop.provider.on('authenticationFailed', () => {
-      refused = true;
+  it('keeps notebooks private: only for readers of the book, writable on a view-only board', async () => {
+    // Books are read together in reading rooms: make this one a room for the host's book.
+    await db
+      .update(boards)
+      .set({ everyoneCanDraw: false, kind: 'reading' })
+      .where(eq(boards.id, boardId));
+    // The host's book, in the room: Ravi can read it, so he has a notebook on it.
+    const bookId = randomUUID();
+    await db.insert(books).values({
+      id: bookId,
+      ownerId: host,
+      name: 'Physics',
+      key: 'k',
+      bytes: 1,
+      pages: 1,
+      ready: true,
     });
-    await until('refused', () => refused);
-    snoop.provider.destroy();
+    const refused = async (userId: string, name: string) => {
+      const c = connect(userId, PORTS[0], name);
+      let no = false;
+      c.provider.on('authenticationFailed', () => {
+        no = true;
+      });
+      await until('refused', () => no);
+      c.provider.destroy();
+    };
+    // Not on the board yet: no notebook. And nobody opens someone else's, not even the host.
+    await refused(ravi, notebookName(bookId, ravi));
+    await db.insert(boardBooks).values({ boardId, bookId, addedBy: host });
+    await refused(host, notebookName(bookId, ravi));
 
-    const r = connect(ravi, PORTS[1], mine);
+    const r = connect(ravi, PORTS[1], notebookName(bookId, ravi));
     await until('synced', () => r.provider.isSynced);
     r.doc.getMap('marks').set('m1', { note: 'mine' });
     await until('saved', async () => {
       const [row] = await db
         .select()
-        .from(notebooks)
-        .where(and(eq(notebooks.boardId, boardId), eq(notebooks.userId, ravi)));
+        .from(bookNotebooks)
+        .where(and(eq(bookNotebooks.bookId, bookId), eq(bookNotebooks.userId, ravi)));
       if (!row) return false;
       const saved = new Y.Doc();
       Y.applyUpdate(saved, row.state);

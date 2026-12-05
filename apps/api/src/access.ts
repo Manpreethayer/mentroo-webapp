@@ -1,5 +1,15 @@
 import type { AuthUser } from '@mentroo/auth';
-import { and, boardMembers, boards, type Db, eq, isNull, profiles, sessions } from '@mentroo/db';
+import {
+  and,
+  boardBooks,
+  boardMembers,
+  boards,
+  type Db,
+  eq,
+  isNull,
+  profiles,
+  sessions,
+} from '@mentroo/db';
 import type { Board, BoardRole } from '@mentroo/shared';
 import type { FastifyRequest } from 'fastify';
 import { HttpError } from './app';
@@ -76,6 +86,14 @@ export async function boardView(
     .from(profiles)
     .where(eq(profiles.id, board.ownerId));
   const session = await activeSession(db, board.id);
+  const [book] =
+    board.kind === 'reading'
+      ? await db
+          .select({ id: boardBooks.bookId })
+          .from(boardBooks)
+          .where(eq(boardBooks.boardId, board.id))
+          .limit(1)
+      : [];
   return {
     id: board.id,
     title: board.title,
@@ -92,5 +110,7 @@ export async function boardView(
           endsAt: session.endsAt?.toISOString() ?? null,
         }
       : null,
+    kind: board.kind,
+    bookId: book?.id ?? null,
   };
 }

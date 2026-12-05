@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { countPages, parseRanges } from '@/lib/page-ranges';
@@ -23,11 +23,75 @@ import { cn } from '@/lib/utils';
 export type ContentsTab = 'pages' | 'search' | 'notes' | 'bookmarks' | 'cards';
 
 const THUMB_W = 92;
+/** A thumbnail cell: the picture plus its padding and the page number under it. */
+const CELL_W = 104;
+const LABEL_H = 26;
+/** Rows drawn beyond the visible ones, each way. */
+const OVERSCAN = 2;
 
-/** A page in miniature, drawn only once it scrolls into view. */
+/**
+ * Thumbnail pictures, drawn a couple at a time (so scrolling a 1,000-page book doesn't flood the
+ * worker) and kept for a while (scrolling back is instant). Per book; the oldest are dropped.
+ */
+const thumbs = new WeakMap<PDFDocumentProxy, Map<number, Promise<string | null>>>();
+const KEEP_THUMBS = 400;
+let running = 0;
+const waiting: (() => void)[] = [];
+const slot = () =>
+  new Promise<void>((resolve) => {
+    if (running < 2) {
+      running++;
+      resolve();
+    } else waiting.push(resolve);
+  });
+const release = () => {
+  const next = waiting.shift();
+  if (next) next();
+  else running--;
+};
+
+function thumbOf(pdf: PDFDocumentProxy, n: number) {
+  let cache = thumbs.get(pdf);
+  if (!cache) {
+    cache = new Map();
+    thumbs.set(pdf, cache);
+  }
+  const hit = cache.get(n);
+  if (hit) {
+    cache.delete(n);
+    cache.set(n, hit);
+    return hit;
+  }
+  const made = (async () => {
+    await slot();
+    try {
+      const page = await pdf.getPage(n);
+      const v = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (THUMB_W * 2) / v.width });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      const url = canvas.toDataURL('image/jpeg', 0.7);
+      canvas.width = 0;
+      page.cleanup();
+      return url;
+    } catch {
+      return null;
+    } finally {
+      release();
+    }
+  })();
+  cache.set(n, made);
+  if (cache.size > KEEP_THUMBS) cache.delete(cache.keys().next().value as number);
+  return made;
+}
+
+/** A page in miniature. */
 function Thumb({
   pdf,
   number,
+  ratio,
   active,
   bookmarked,
   read,
@@ -35,54 +99,31 @@ function Thumb({
 }: {
   pdf: PDFDocumentProxy;
   number: number;
+  ratio: number;
   active: boolean;
   bookmarked: boolean;
   read: boolean;
   onClick: () => void;
 }) {
-  const box = useRef<HTMLButtonElement>(null);
   const [src, setSrc] = useState<string | null>(null);
-  const [ratio, setRatio] = useState(1.3);
-
   useEffect(() => {
-    const el = box.current;
-    if (!el || src) return;
     let cancelled = false;
-    const io = new IntersectionObserver(
-      async ([entry]) => {
-        if (!entry?.isIntersecting) return;
-        io.disconnect();
-        try {
-          const page = await pdf.getPage(number);
-          const v = page.getViewport({ scale: 1 });
-          const scale = (THUMB_W * 2) / v.width;
-          const viewport = page.getViewport({ scale });
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(viewport.width);
-          canvas.height = Math.round(viewport.height);
-          await page.render({ canvas, viewport }).promise;
-          if (cancelled) return;
-          setRatio(v.height / v.width);
-          setSrc(canvas.toDataURL('image/jpeg', 0.7));
-        } catch {
-          // A page that won't render keeps its placeholder.
-        }
-      },
-      { rootMargin: '300px' },
-    );
-    io.observe(el);
+    // Only drawn once it's been on screen a moment (fast scrolling past draws nothing).
+    const t = setTimeout(() => {
+      void thumbOf(pdf, number).then((url) => !cancelled && setSrc(url));
+    }, 80);
     return () => {
       cancelled = true;
-      io.disconnect();
+      clearTimeout(t);
     };
-  }, [pdf, number, src]);
+  }, [pdf, number]);
 
   return (
     <button
-      ref={box}
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
+      aria-label={`Page ${number}${read ? ', read' : ''}${bookmarked ? ', bookmarked' : ''}`}
       className="group flex flex-col items-center gap-1 rounded-md p-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span
@@ -93,7 +134,7 @@ function Thumb({
         style={{ width: THUMB_W, height: THUMB_W * ratio }}
       >
         {/* biome-ignore lint/performance/noImgElement: a canvas drawn here, not a page asset */}
-        {src && <img src={src} alt="" className="size-full" />}
+        {src && <img src={src} alt="" className="size-full object-contain" />}
         {bookmarked && (
           <Bookmark className="absolute top-0 right-1 size-4 fill-highlight stroke-highlight-foreground/60" />
         )}
@@ -105,12 +146,16 @@ function Thumb({
         )}
       >
         {number}
-        {read && <Check className="size-3 text-brand" aria-label="read" />}
+        {read && <Check className="size-3 text-brand" aria-hidden />}
       </span>
     </button>
   );
 }
 
+/**
+ * Every page in miniature, virtualized: only the rows on screen (and a couple either side)
+ * exist, however long the book.
+ */
 function Pages({
   pdf,
   page,
@@ -124,43 +169,93 @@ function Pages({
   read: string;
   onGo: (page: number) => void;
 }) {
-  const ranges = parseRanges(read);
+  const ranges = useMemo(() => parseRanges(read), [read]);
   const isRead = (n: number) => ranges.some(([a, b]) => n >= a && n <= b);
   const count = countPages(read);
-  const percent = Math.min(100, Math.round((count / pdf.numPages) * 100));
+  const pages = pdf.numPages;
+  const percent = Math.min(100, Math.round((count / pages) * 100));
+
+  // Page one's shape stands in for all (books are uniform; a different page is letterboxed).
+  const [ratio, setRatio] = useState(1.3);
+  useEffect(() => {
+    void pdf.getPage(1).then((p) => {
+      const v = p.getViewport({ scale: 1 });
+      setRatio(v.height / v.width);
+    });
+  }, [pdf]);
+
   const list = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0, top: 0 });
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight, top: el.scrollTop });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  const cols = Math.max(1, Math.floor((box.w - 16) / CELL_W));
+  const rowH = Math.round(THUMB_W * ratio) + LABEL_H;
+  const rows = Math.ceil(pages / cols);
+  const first = Math.max(0, Math.floor(box.top / rowH) - OVERSCAN);
+  const last = Math.min(rows - 1, Math.ceil((box.top + box.h) / rowH) + OVERSCAN);
+
   // Keep the page you're on in view as you read.
   useEffect(() => {
-    list.current
-      ?.querySelector(`[data-thumb="${page}"]`)
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [page]);
+    const el = list.current;
+    if (!el || !box.h) return;
+    const y = Math.floor((page - 1) / cols) * rowH;
+    if (y < el.scrollTop) el.scrollTo({ top: y, behavior: 'smooth' });
+    else if (y + rowH > el.scrollTop + el.clientHeight)
+      el.scrollTo({ top: y + rowH - el.clientHeight, behavior: 'smooth' });
+  }, [page, cols, rowH, box.h]);
+
+  const shown: number[] = [];
+  for (let n = first * cols + 1; n <= Math.min(pages, (last + 1) * cols); n++) shown.push(n);
+
   return (
     <>
       <div className="px-3 pb-2">
         <div className="mb-1 text-muted-foreground text-xs">
-          You’ve read {count} of {pdf.numPages} pages ({percent}%)
+          You’ve read {count} of {pages} pages ({percent}%)
         </div>
         <div className="h-1 overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
         </div>
       </div>
-      <div
-        ref={list}
-        className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] justify-items-center overflow-y-auto p-2 pt-0"
-      >
-        {Array.from({ length: pdf.numPages }, (_, i) => i + 1).map((n) => (
-          <div key={n} data-thumb={n}>
-            <Thumb
-              pdf={pdf}
-              number={n}
-              active={n === page}
-              bookmarked={bookmarked.has(n)}
-              read={isRead(n)}
-              onClick={() => onGo(n)}
-            />
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div className="relative" style={{ height: rows * rowH }}>
+          <div
+            className="absolute inset-x-0 grid justify-items-center"
+            style={{ top: first * rowH, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+          >
+            {shown.map((n) => (
+              <div key={n} style={{ height: rowH }}>
+                <Thumb
+                  pdf={pdf}
+                  number={n}
+                  ratio={ratio}
+                  active={n === page}
+                  bookmarked={bookmarked.has(n)}
+                  read={isRead(n)}
+                  onClick={() => onGo(n)}
+                />
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
       </div>
     </>
   );
@@ -364,7 +459,7 @@ function Bookmarks({
 const TABS: { tab: ContentsTab; label: string; icon: LucideIcon }[] = [
   { tab: 'pages', label: 'Pages', icon: GalleryVerticalEnd },
   { tab: 'search', label: 'Search', icon: Search },
-  { tab: 'notes', label: 'Highlights and notes', icon: NotebookPen },
+  { tab: 'notes', label: 'Notes', icon: NotebookPen },
   { tab: 'bookmarks', label: 'Bookmarks', icon: Bookmark },
   { tab: 'cards', label: 'Flashcards', icon: Layers },
 ];

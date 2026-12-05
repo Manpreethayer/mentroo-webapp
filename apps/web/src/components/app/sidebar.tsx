@@ -1,13 +1,16 @@
 'use client';
 
-import type { BoardSummary, Me } from '@mentroo/shared';
+import type { Me, RecentItem } from '@mentroo/shared';
 import {
+  BookOpen,
+  ChevronRight,
   ChevronsUpDown,
   LayoutList,
   LogOut,
   type LucideIcon,
   Monitor,
   Moon,
+  PenLine,
   PlayCircle,
   Plus,
   Search,
@@ -59,6 +62,7 @@ export function useBoardsChanged(onChange: () => void) {
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: '/dashboard', label: 'Boards', icon: LayoutList },
+  { href: '/dashboard/books', label: 'Books', icon: BookOpen },
   { href: '/dashboard/replays', label: 'Recordings', icon: PlayCircle },
   { href: '/dashboard/shared', label: 'Shared with me', icon: Users },
   { href: '/dashboard/deleted', label: 'Deleted', icon: Trash2 },
@@ -138,7 +142,7 @@ export function SidebarContent({
               {label}
             </NavLink>
           ))}
-        {account && <RecentBoards current={pathname} onNavigate={onNavigate} />}
+        {account && <Recents current={pathname} onNavigate={onNavigate} />}
       </nav>
 
       <AccountMenu me={me} />
@@ -208,39 +212,75 @@ export function NavHeading({ children }: { children: React.ReactNode }) {
   return <div className="mt-3 mb-0.5 px-2 text-muted-foreground text-xs">{children}</div>;
 }
 
-/** Your last few boards, for jumping between them. */
-function RecentBoards({ current, onNavigate }: { current: string; onNavigate?: () => void }) {
-  const [boards, setBoards] = useState<BoardSummary[] | null>(null);
+const RECENT_OPEN = 'mentroo:recents-open';
+
+/**
+ * What you opened lately, boards and books together, newest first (up to 50; the Boards and
+ * Books pages have the rest). Folds away to leave the sidebar quiet.
+ */
+function Recents({ current, onNavigate }: { current: string; onNavigate?: () => void }) {
+  const [items, setItems] = useState<RecentItem[] | null>(null);
   const [version, setVersion] = useState(0);
+  const [open, setOpen] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem(RECENT_OPEN) === 'false') setOpen(false);
+  }, []);
+  const toggle = () =>
+    setOpen((o) => {
+      try {
+        localStorage.setItem(RECENT_OPEN, String(!o));
+      } catch {}
+      return !o;
+    });
   useBoardsChanged(useCallback(() => setVersion((v) => v + 1), []));
 
   useEffect(() => {
     let cancelled = false;
-    // `version` only triggers the refetch.
+    // `version` and `current` only trigger the refetch: what you just opened moves to the top.
     void version;
-    api.boards({ limit: 6 }).then(
-      (page) => !cancelled && setBoards(page.items),
-      () => !cancelled && setBoards([]),
+    void current;
+    api.recents().then(
+      (all) => !cancelled && setItems(all),
+      () => !cancelled && setItems([]),
     );
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [version, current]);
 
-  if (!boards?.length) return null;
+  if (!items?.length) return null;
   return (
     <>
-      <NavHeading>Recent</NavHeading>
-      {boards.map((b) => (
-        <NavLink
-          key={b.id}
-          href={`/b/${b.id}`}
-          active={current === `/b/${b.id}`}
-          onClick={onNavigate}
-        >
-          {b.title}
-        </NavLink>
-      ))}
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="mt-3 mb-0.5 flex items-center gap-1 rounded px-2 text-left text-muted-foreground text-xs hover:text-foreground"
+      >
+        Recent
+        <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />
+      </button>
+      {open &&
+        items.map((r) => {
+          const Icon = r.kind === 'book' ? BookOpen : PenLine;
+          const label = r.kind === 'book' ? 'Book' : 'Board';
+          return (
+            <Link
+              key={`${r.kind}:${r.id}`}
+              href={r.href}
+              onClick={onNavigate}
+              aria-current={current === r.href ? 'page' : undefined}
+              title={r.ownerName ? `${r.title} · ${r.ownerName}’s` : r.title}
+              className={itemClass(current === r.href)}
+            >
+              <Icon className="opacity-70" />
+              <span className="min-w-0 flex-1 truncate">{r.title}</span>
+              <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground uppercase tracking-wide">
+                {label}
+              </span>
+            </Link>
+          );
+        })}
     </>
   );
 }

@@ -1,6 +1,8 @@
+import { eq, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from './schema';
+import { boardBooks, boardMembers, boards, books } from './schema';
 
 // Query helpers re-exported so apps never depend on drizzle-orm directly: one instance, one
 // set of types across the monorepo.
@@ -51,3 +53,22 @@ export function createDb(url: string, opts: DbOptions = {}) {
 }
 
 export type Db = ReturnType<typeof createDb>['db'];
+
+/**
+ * Who may read a book (a condition on `books`): its owner, and everyone in its reading room,
+ * while the room exists. The API and the collab server both ask this.
+ */
+export function bookReadableBy(userId: string) {
+  return or(
+    eq(books.ownerId, userId),
+    sql`exists (
+      select 1 from ${boardBooks}
+      join ${boardMembers} on ${boardMembers.boardId} = ${boardBooks.boardId}
+      join ${boards} on ${boards.id} = ${boardBooks.boardId}
+      where ${boardBooks.bookId} = ${books.id}
+        and ${boardMembers.userId} = ${userId}
+        and ${boards.kind} = 'reading'
+        and ${boards.archivedAt} is null
+    )`,
+  );
+}

@@ -16,16 +16,28 @@ import type { Config } from './config';
  */
 export interface Storage {
   put(bucket: string, key: string, body: Uint8Array, contentType: string): Promise<void>;
-  signedUrl(bucket: string, key: string, expiresInSeconds?: number): Promise<string>;
+  /**
+   * A URL to read the object for a while. `stableFor` (seconds): the same URL for that long,
+   * so the browser can reuse what it downloaded (big books) instead of fetching it again.
+   */
+  signedUrl(
+    bucket: string,
+    key: string,
+    expiresInSeconds?: number,
+    opts?: { stableFor?: number },
+  ): Promise<string>;
   deletePrefix(bucket: string, prefix: string): Promise<void>;
-  /** A URL a browser can PUT exactly `bytes` bytes of `contentType` to, for a while. */
+  /**
+   * A URL a browser can PUT exactly `bytes` bytes of `contentType` to, for a while. The browser
+   * must send `headers` with it (they're signed).
+   */
   uploadUrl(
     bucket: string,
     key: string,
     contentType: string,
     bytes: number,
     expiresInSeconds?: number,
-  ): Promise<string>;
+  ): Promise<{ url: string; headers: Record<string, string> }>;
   /** The object's size and first bytes, or null if there's nothing there. */
   peek(bucket: string, key: string, first: number): Promise<{ bytes: number; head: Buffer } | null>;
   delete(bucket: string, key: string): Promise<void>;
@@ -59,7 +71,10 @@ export function createStorage(config: Config): Storage {
         }),
       );
     },
-    signedUrl(bucket, key, expiresIn = 3600) {
+    signedUrl(bucket, key, expiresIn = 3600, opts = {}) {
+      // Signed as of the start of the current window, so it's the same URL all through it.
+      const window = opts.stableFor ? opts.stableFor * 1000 : 0;
+      const signingDate = window ? new Date(Math.floor(Date.now() / window) * window) : undefined;
       return getSignedUrl(
         client,
         new GetObjectCommand({
@@ -67,26 +82,29 @@ export function createStorage(config: Config): Storage {
           Key: key,
           ResponseContentDisposition: 'attachment',
         }),
-        {
-          expiresIn,
-        },
+        // Valid for `expiresIn` from the window's start: callers pass at least twice `stableFor`.
+        { expiresIn, ...(signingDate && { signingDate }) },
       );
     },
-    uploadUrl(bucket, key, contentType, bytes, expiresIn = 3600) {
-      return getSignedUrl(
+    async uploadUrl(bucket, key, contentType, bytes, expiresIn = 3600) {
+      // Uploads never change (a new file is a new key): browsers may keep them.
+      const cacheControl = 'private, max-age=31536000, immutable';
+      const url = await getSignedUrl(
         client,
         new PutObjectCommand({
           Bucket: bucket,
           Key: key,
           ContentType: contentType,
           ContentLength: bytes,
+          CacheControl: cacheControl,
         }),
         // Signed, so storage refuses anything but this size and type.
         {
           expiresIn,
-          signableHeaders: new Set(['content-type', 'content-length']),
+          signableHeaders: new Set(['content-type', 'content-length', 'cache-control']),
         },
       );
+      return { url, headers: { 'content-type': contentType, 'cache-control': cacheControl } };
     },
     async peek(bucket, key, first) {
       try {

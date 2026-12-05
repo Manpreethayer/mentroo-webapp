@@ -1,4 +1,4 @@
-import { type BoardDocument, LIMITS } from '@mentroo/shared';
+import { type Book, LIMITS } from '@mentroo/shared';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { api } from './api';
 
@@ -26,56 +26,83 @@ const OPTIONS = {
   isEvalSupported: false,
 };
 
-/** One open copy of each PDF per tab, shared by the reader, thumbnails and replays. */
+/**
+ * Reading a big book: fetch only the parts the pages on screen need, in 512 KB pieces, rather
+ * than the whole file in the background (PDF.js's default). Where storage doesn't allow range
+ * requests, it streams the file instead.
+ */
+const REMOTE = { disableAutoFetch: true, rangeChunkSize: 512 * 1024 };
+
+/** Books kept open at once (a 500 MB book holds a lot of memory); the oldest is closed. */
+const KEEP_OPEN = 2;
+
+/** One open copy of each book per tab, shared by the reader, thumbnails and replays. */
 const open = new Map<string, Promise<PDFDocumentProxy>>();
 
-export function loadBoardPdf(boardId: string, documentId: string) {
-  const key = `${boardId}/${documentId}`;
-  let doc = open.get(key);
-  if (!doc) {
-    doc = (async () => {
-      const [{ getDocument }, { url }] = await Promise.all([
-        pdfjs(),
-        api.documents.url(boardId, documentId),
-      ]);
-      return getDocument({ ...OPTIONS, url }).promise;
-    })();
-    // A failed load can be tried again.
-    doc.catch(() => open.delete(key));
-    open.set(key, doc);
+/** A book you may read: yours, or one in a reading room you're in. */
+export function loadBook(bookId: string) {
+  let doc = open.get(bookId);
+  if (doc) {
+    // Most recently used goes last.
+    open.delete(bookId);
+    open.set(bookId, doc);
+    return doc;
+  }
+  doc = (async () => {
+    const [{ getDocument }, { url }] = await Promise.all([pdfjs(), api.books.get(bookId)]);
+    return getDocument({ ...OPTIONS, ...REMOTE, url }).promise;
+  })();
+  // A failed load can be tried again.
+  doc.catch(() => open.delete(bookId));
+  open.set(bookId, doc);
+  while (open.size > KEEP_OPEN) {
+    const oldest = open.keys().next().value as string;
+    forgetBook(oldest);
   }
   return doc;
 }
 
-/** Close a PDF that was removed from the board. */
-export function forgetPdf(boardId: string, documentId: string) {
-  const key = `${boardId}/${documentId}`;
-  const doc = open.get(key);
-  open.delete(key);
+/** Close a book that was deleted or taken off the board. */
+export function forgetBook(bookId: string) {
+  const doc = open.get(bookId);
+  open.delete(bookId);
   void doc?.then((d) => d.loadingTask.destroy()).catch(() => {});
 }
 
 export class PdfUploadError extends Error {}
 
+/** Page one, small, as a JPEG: the book's cover in the library. */
+async function coverOf(pdf: PDFDocumentProxy) {
+  const page = await pdf.getPage(1);
+  const v = page.getViewport({ scale: 1 });
+  const canvas = await renderToCanvas(page, 360 / v.width);
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+}
+
 /**
- * Add a PDF to the board: read its page count here (and that it is a PDF at all), then send
- * the bytes straight to storage, then let the API check them.
+ * Add a book to your library: read its page count here (and that it is a PDF at all) and draw
+ * its cover, then send the bytes straight to storage, then let the API check them.
  */
-export async function uploadPdf(
-  boardId: string,
+export async function uploadBook(
   file: File,
   onProgress: (fraction: number) => void,
-): Promise<BoardDocument> {
+): Promise<Book> {
   if (file.size > LIMITS.documentBytes)
     throw new PdfUploadError(
       `That PDF is ${Math.round(file.size / 1024 / 1024)} MB. The limit is ${LIMITS.documentBytes / 1024 / 1024} MB.`,
     );
   const { getDocument } = await pdfjs();
   let pages: number;
+  let cover: Blob | null = null;
   try {
-    const pdf = await getDocument({ ...OPTIONS, data: new Uint8Array(await file.arrayBuffer()) })
-      .promise;
+    // Read it from the file where it is (a blob URL), not as a copy in memory: books can be
+    // hundreds of MB.
+    const local = URL.createObjectURL(file);
+    const pdf = await getDocument({ ...OPTIONS, url: local }).promise.finally(() =>
+      setTimeout(() => URL.revokeObjectURL(local), 60_000),
+    );
     pages = pdf.numPages;
+    cover = await coverOf(pdf).catch(() => null);
     await pdf.loadingTask.destroy();
   } catch (err) {
     if ((err as Error).name === 'PasswordException')
@@ -83,21 +110,39 @@ export async function uploadPdf(
     throw new PdfUploadError('That file isn’t a PDF we can open.');
   }
   const name = file.name.replace(/\.pdf$/i, '').slice(0, LIMITS.documentName) || 'Untitled';
-  const { document, uploadUrl } = await api.documents.create(boardId, {
+  const { book, uploadUrl, uploadHeaders } = await api.books.create({
     name,
     bytes: file.size,
     pages,
   });
-  await put(uploadUrl, file, onProgress);
-  return api.documents.ready(boardId, document.id);
+  await put(uploadUrl, uploadHeaders, file, onProgress);
+  const ready = await api.books.ready(book.id);
+  // A missing cover only means a plain one in the library.
+  if (!cover) return ready;
+  const covered = await api.books.setCover(book.id, cover).then(
+    () => true,
+    () => false,
+  );
+  return covered ? (await api.books.get(book.id)).book : ready;
+}
+
+/** Give a book that has none a cover, from the copy already open (books added before covers). */
+export async function addMissingCover(bookId: string, pdf: PDFDocumentProxy) {
+  const cover = await coverOf(pdf).catch(() => null);
+  if (cover) await api.books.setCover(bookId, cover).catch(() => {});
 }
 
 /** XHR rather than fetch: fetch can't report upload progress. */
-function put(url: string, file: File, onProgress: (fraction: number) => void) {
+function put(
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress: (fraction: number) => void,
+) {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
-    xhr.setRequestHeader('content-type', 'application/pdf');
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () =>
       xhr.status < 300

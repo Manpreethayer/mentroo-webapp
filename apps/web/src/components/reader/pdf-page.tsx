@@ -9,7 +9,7 @@ import { pdfjs } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
 import { COLORS } from './colors';
 
-export type ReaderTool = 'select' | 'highlight' | 'pen' | 'marker' | 'eraser' | 'laser' | 'snip';
+export type ReaderTool = 'select' | 'highlight' | 'pen' | 'marker' | 'eraser' | 'laser';
 
 export interface Size {
   w: number;
@@ -149,7 +149,6 @@ export function PdfPage({
   onAdd,
   onRemove,
   onLaser,
-  onSnip,
   picked,
   onPick,
   card,
@@ -181,7 +180,6 @@ export function PdfPage({
   highlightColor?: string;
   onRemove?: (ids: string[]) => void;
   onLaser?: (at: { x: number; y: number } | null) => void;
-  onSnip?: (region: { x: number; y: number; w: number; h: number }) => void;
   /** The highlight whose card is open on this page, if any. */
   picked?: string | null;
   /** Clicking a highlight opens its card (null: clicked off any). */
@@ -240,12 +238,25 @@ export function PdfPage({
     task.promise.then(
       () => {
         task = null;
+        // Empty the old picture now: browsers free a canvas's memory late otherwise.
+        for (const old of box.querySelectorAll('canvas')) old.width = 0;
         box.replaceChildren(canvas);
       },
-      () => {},
+      () => {
+        canvas.width = 0;
+      },
     );
     return () => task?.cancel();
   }, [page, visible, settled]);
+
+  // Leaving the screen: let go of the picture and PDF.js's data for this page.
+  useEffect(
+    () => () => {
+      for (const c of canvasBox.current?.querySelectorAll('canvas') ?? []) c.width = 0;
+      page?.cleanup();
+    },
+    [page],
+  );
 
   // The text, for selecting, highlighting and search.
   const [textReady, setTextReady] = useState(0);
@@ -321,7 +332,6 @@ export function PdfPage({
   /* ------------------------------------------------------------ tools */
 
   const [stroke, setStroke] = useState<number[] | null>(null);
-  const [snip, setSnip] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const drawing = useRef(false);
 
   const at = (e: React.PointerEvent) => {
@@ -343,7 +353,6 @@ export function PdfPage({
     const { x, y } = at(e);
     if (tool === 'pen' || tool === 'marker') setStroke([x, y]);
     if (tool === 'eraser') erase(x, y);
-    if (tool === 'snip') setSnip({ x0: x, y0: y, x1: x, y1: y });
   };
 
   const onMove = (e: React.PointerEvent) => {
@@ -358,7 +367,6 @@ export function PdfPage({
         return Math.hypot(x - lx, y - ly) * scale < 2 ? s : [...s, x, y];
       });
     if (tool === 'eraser') erase(x, y);
-    if (tool === 'snip') setSnip((s) => s && { ...s, x1: x, y1: y });
   };
 
   const onUp = () => {
@@ -367,16 +375,6 @@ export function PdfPage({
     if (stroke && stroke.length >= 2 && (tool === 'pen' || tool === 'marker'))
       onAdd?.({ kind: tool, color, width: WIDTH[tool], points: stroke });
     setStroke(null);
-    if (snip) {
-      const region = {
-        x: Math.min(snip.x0, snip.x1),
-        y: Math.min(snip.y0, snip.y1),
-        w: Math.abs(snip.x1 - snip.x0),
-        h: Math.abs(snip.y1 - snip.y0),
-      };
-      setSnip(null);
-      if (region.w * scale > 8 && region.h * scale > 8) onSnip?.(region);
-    }
   };
 
   /** Highlighter: whatever text was just selected on this page becomes a highlight. */
@@ -534,18 +532,6 @@ export function PdfPage({
               }}
             />
           )}
-          {snip && (
-            <rect
-              x={Math.min(snip.x0, snip.x1)}
-              y={Math.min(snip.y0, snip.y1)}
-              width={Math.abs(snip.x1 - snip.x0)}
-              height={Math.abs(snip.y1 - snip.y0)}
-              fill="rgb(186 245 78 / 0.15)"
-              stroke="#4d7c0f"
-              strokeWidth={1.2 / scale}
-              strokeDasharray={`${4 / scale} ${3 / scale}`}
-            />
-          )}
           {pickedMark?.rects?.map(([x, y, w, h]) => (
             <rect
               key={`picked${x},${y}`}
@@ -591,7 +577,6 @@ export function PdfPage({
             'absolute inset-0 touch-none',
             tool === 'laser' && 'cursor-none',
             tool === 'eraser' && 'reader-eraser',
-            tool === 'snip' && 'cursor-crosshair',
             (tool === 'pen' || tool === 'marker') && 'cursor-crosshair',
           )}
           onPointerDown={onDown}
