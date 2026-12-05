@@ -9,6 +9,7 @@ import {
   createDb,
   eq,
   isNull,
+  notebooks,
   sessions,
   sessionUpdates,
   sql,
@@ -26,6 +27,7 @@ import { Redis } from 'ioredis';
 import * as Y from 'yjs';
 import { z } from 'zod';
 import { checkMessage } from './messages';
+import { parseName } from './names';
 import { pruneDeleted } from './prune';
 import { SessionLog } from './session-log';
 
@@ -155,7 +157,10 @@ const server = new Server(
       } catch {
         throw new Error('unauthorized');
       }
-      if (!z.uuid().safeParse(documentName).success) throw new Error('not_found');
+      const name = parseName(documentName);
+      if (!name) throw new Error('not_found');
+      // Your own notebook, and only yours.
+      if (name.kind === 'notebook' && name.userId !== user.id) throw new Error('not_found');
       const here = server.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0;
       const [member] = await db
         .select({ role: boardMembers.role, everyoneCanDraw: boards.everyoneCanDraw })
@@ -163,12 +168,14 @@ const server = new Server(
         .innerJoin(boards, eq(boards.id, boardMembers.boardId))
         .where(
           and(
-            eq(boardMembers.boardId, documentName),
+            eq(boardMembers.boardId, name.boardId),
             eq(boardMembers.userId, user.id),
             isNull(boards.archivedAt),
           ),
         );
       if (!member) throw new Error('not_found');
+      // A notebook is yours to write, even on a view-only board.
+      if (name.kind === 'notebook') return { user, role: member.role };
       // One crowded board mustn't slow the server for every other. The host always gets in.
       if (here >= LIMITS.peoplePerBoard && member.role !== 'owner')
         throw Object.assign(new Error('board_full'), { reason: 'board_full' });
@@ -193,6 +200,15 @@ const server = new Server(
     },
 
     async onLoadDocument({ documentName, document }) {
+      const name = parseName(documentName);
+      if (name?.kind === 'notebook') {
+        const [row] = await db
+          .select({ state: notebooks.state })
+          .from(notebooks)
+          .where(and(eq(notebooks.boardId, name.boardId), eq(notebooks.userId, name.userId)));
+        if (row) Y.applyUpdate(document, row.state);
+        return document;
+      }
       const [row] = await db
         .select({ state: boardDocs.state })
         .from(boardDocs)
@@ -203,6 +219,7 @@ const server = new Server(
     },
 
     async afterLoadDocument({ documentName, document }) {
+      if (parseName(documentName)?.kind !== 'board') return;
       // A session may already be running (this instance restarted, or nobody was connected when it began).
       const [running] = await db
         .select({ id: sessions.id })
@@ -219,6 +236,21 @@ const server = new Server(
 
     async onStoreDocument({ documentName, document }) {
       const state = Y.encodeStateAsUpdate(document);
+      const name = parseName(documentName);
+      if (name?.kind === 'notebook') {
+        await db
+          .insert(notebooks)
+          .values({ boardId: name.boardId, userId: name.userId, state, updatedAt: new Date() })
+          .onConflictDoUpdate({
+            target: [notebooks.boardId, notebooks.userId],
+            set: { state, updatedAt: sql`now()` },
+          })
+          .catch((err: { code?: string }) => {
+            // The board was erased meanwhile, and its notebooks with it.
+            if (err.code !== '23503') throw err;
+          });
+        return;
+      }
       await db
         .insert(boardDocs)
         .values({ boardId: documentName, state, updatedAt: new Date() })
@@ -260,8 +292,20 @@ sub.on('message', (channel, raw) => {
   })().catch((err) => log('signal failed', { err: String(err) }));
 });
 
+/** Shut the notebooks open on a board (one person's, or everyone's). */
+function closeNotebooks(boardId: string, userId?: string) {
+  for (const [name, doc] of server.hocuspocus.documents) {
+    const n = parseName(name);
+    if (n?.kind !== 'notebook' || n.boardId !== boardId || (userId && n.userId !== userId))
+      continue;
+    for (const conn of doc.getConnections()) conn.close({ code: 4403, reason: 'removed' });
+  }
+}
+
 /** The owner's actions on people, applied to this instance's connections. */
 function people(sig: PeopleSignal) {
+  if (sig.action === 'remove') closeNotebooks(sig.boardId, sig.userId);
+  if (sig.action === 'deleted') closeNotebooks(sig.boardId);
   const doc = server.hocuspocus.documents.get(sig.boardId);
   if (!doc) return;
   if (sig.action === 'mute')

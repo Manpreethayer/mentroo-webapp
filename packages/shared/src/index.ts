@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LIMITS } from './constants';
 
-export { DOC, LIMITS } from './constants';
+export { DOC, LIMITS, NOTEBOOK, notebookName } from './constants';
 
 /* ---------------------------------------------------------------- shared shapes */
 
@@ -293,7 +293,13 @@ export interface ReaderMark {
   rects?: [number, number, number, number][];
   points?: number[];
   by: string;
+  /** Their name when they made it (people leave boards; the list still says who). */
+  name?: string;
   at: number;
+  /** A highlight's words, as selected (for the notes list, export and flashcards). */
+  text?: string;
+  /** Your note on it. */
+  note?: string;
 }
 
 export interface ReaderBookmark {
@@ -302,6 +308,29 @@ export interface ReaderBookmark {
   name: string;
   by: string;
   at: number;
+}
+
+/** How far you are in a PDF: the pages you've spent time on ("1-12,15") and the last one. */
+export interface ReadingProgress {
+  read: string;
+  last: number;
+  at: number;
+}
+
+/**
+ * A flashcard, made from a highlight. Learned with a simple spaced repetition: right answers
+ * move it up a box and it comes back later; a miss puts it back to the first box.
+ */
+export interface Flashcard {
+  doc: string;
+  page: number;
+  /** The highlight it came from (shared or private), if it still exists. */
+  mark?: string;
+  front: string;
+  back: string;
+  box: number;
+  due: number;
+  created: number;
 }
 
 /** A page being read; `open: false` when the reader is closed. */

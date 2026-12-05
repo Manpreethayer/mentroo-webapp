@@ -4,10 +4,12 @@ import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import {
   DOC,
   type DocumentMeta,
+  type Flashcard,
+  NOTEBOOK,
   type Presence,
   type ReaderBookmark,
-  type ReaderMark,
   type ReaderPosition,
+  type ReadingProgress,
 } from '@mentroo/shared';
 import {
   Bookmark,
@@ -19,6 +21,7 @@ import {
   Highlighter,
   ImagePlus,
   Library as LibraryIcon,
+  Lock,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -27,6 +30,7 @@ import {
   PenLine,
   Rows3,
   Scissors,
+  Users,
   X,
   ZoomIn,
   ZoomOut,
@@ -43,7 +47,7 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import type { Awareness } from 'y-protocols/awareness';
-import * as Y from 'yjs';
+import type * as Y from 'yjs';
 import { LaserIcon } from '@/components/board/tool-dock';
 import { Button } from '@/components/ui/button';
 import {
@@ -57,45 +61,49 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { addPage } from '@/lib/page-ranges';
 import { loadBoardPdf } from '@/lib/pdf';
 import type { PresenceSync } from '@/lib/presence';
 import { cn } from '@/lib/utils';
 import { Contents, type ContentsTab } from './contents';
 import { copyToBoard } from './copy-to-board';
+import {
+  type CardDraft,
+  CardEditor,
+  CardsTab,
+  StudyDialog,
+  saveCard,
+  useCards,
+} from './flashcards';
 import { Library } from './library';
+import { type NewMark, useMarks, type Visibility } from './marks';
+import { useNotebook } from './notebook';
+import { ColorDots, MarkCard, NotesTab } from './notes';
 import { type Laser, PdfPage, type ReaderTool, type Size } from './pdf-page';
-import { lastDocument, lastPage, savePage } from './progress';
+import { hasSavedPage, lastDocument, lastPage, savePage } from './progress';
 import { useYMap } from './use-ymap';
 
 export type ReaderLayout = 'side' | 'full';
 
-/** Changes made here, so Ctrl/⌘+Z undoes your own marks and not other people's. */
-const MINE = Symbol('reader');
-
-const COLORS = [
-  { name: 'Yellow', value: '#facc15' },
-  { name: 'Green', value: '#4ade80' },
-  { name: 'Blue', value: '#60a5fa' },
-  { name: 'Pink', value: '#f472b6' },
-  { name: 'Red', value: '#ef4444' },
-  { name: 'Ink', value: '#15181e' },
-] as const;
-
-const TOOLS: { tool: ReaderTool; label: string; key: string; marks?: boolean }[] = [
-  { tool: 'select', label: 'Select text', key: 'v' },
-  { tool: 'highlight', label: 'Highlighter: select text to mark it', key: 'h', marks: true },
-  { tool: 'pen', label: 'Pen', key: 'p', marks: true },
-  { tool: 'marker', label: 'Marker', key: 'm', marks: true },
-  { tool: 'eraser', label: 'Eraser', key: 'e', marks: true },
+/** `board`: needs drawing rights on the board (the rest also work on your private marks). */
+const TOOLS: { tool: ReaderTool; label: string; key: string; board?: boolean }[] = [
+  { tool: 'select', label: 'Select text, or click a highlight to add a note', key: 'v' },
+  { tool: 'highlight', label: 'Highlighter: select text to mark it', key: 'h' },
+  { tool: 'pen', label: 'Pen', key: 'p' },
+  { tool: 'marker', label: 'Marker', key: 'm' },
+  { tool: 'eraser', label: 'Eraser', key: 'e' },
   { tool: 'laser', label: 'Laser pointer', key: 'l' },
-  { tool: 'snip', label: 'Copy part of a page to the board', key: 's', marks: true },
+  { tool: 'snip', label: 'Copy part of a page to the board', key: 's', board: true },
 ];
+const MARKING: ReaderTool[] = ['highlight', 'pen', 'marker'];
 
 const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 const GAP = 16;
 const LETTER: Size = { w: 612, h: 792 };
 
 const MODE_KEY = 'mentroo:reader-mode';
+/** On screen this long, a page counts as read. */
+const READ_AFTER_MS = 4000;
 
 /** Everyone's presence on the board, as React state (batched to a frame). */
 function useAwarenessStates(awareness: Awareness | null) {
@@ -150,6 +158,7 @@ export interface ReaderProps {
   boardId: string;
   doc: Y.Doc;
   meId: string;
+  meName: string;
   isOwner: boolean;
   canDraw: boolean;
   awareness: Awareness | null;
@@ -172,6 +181,7 @@ export interface ReaderProps {
  */
 export function Reader(props: ReaderProps) {
   const { boardId, doc, leader, initialDocument } = props;
+  const notebook = useNotebook(boardId, props.meId);
   const documents = useYMap<DocumentMeta>(doc, DOC.documents);
   const [documentId, setDocumentId] = useState<string | null>(() => {
     const ids = new Set(doc.getMap(DOC.documents).keys());
@@ -200,6 +210,7 @@ export function Reader(props: ReaderProps) {
           meId={props.meId}
           isOwner={props.isOwner}
           canDraw={props.canDraw}
+          notebook={notebook}
           onOpen={setDocumentId}
         />
       </Shell>
@@ -211,6 +222,7 @@ export function Reader(props: ReaderProps) {
       {...props}
       documentId={documentId}
       meta={meta}
+      notebook={notebook}
       onLibrary={() => setDocumentId(null)}
     />
   );
@@ -290,12 +302,19 @@ function IconButton({
 }
 
 function DocumentView(
-  props: ReaderProps & { documentId: string; meta: DocumentMeta; onLibrary: () => void },
+  props: ReaderProps & {
+    documentId: string;
+    meta: DocumentMeta;
+    notebook: Y.Doc | null;
+    onLibrary: () => void;
+  },
 ) {
   const {
     boardId,
     doc,
+    notebook,
     meId,
+    meName,
     isOwner,
     canDraw,
     awareness,
@@ -523,70 +542,137 @@ function DocumentView(
 
   /* ------------------------------------------------------------ marks and bookmarks */
 
-  const marksMap = useMemo(() => doc.getMap<ReaderMark>(DOC.marks), [doc]);
-  const allMarks = useYMap<ReaderMark>(doc, DOC.marks);
-  const marksByPage = useMemo(() => {
-    const m = new Map<number, [string, ReaderMark][]>();
-    for (const e of allMarks) {
-      if (e[1].doc !== documentId) continue;
-      const list = m.get(e[1].page);
-      if (list) list.push(e);
-      else m.set(e[1].page, [e]);
-    }
-    for (const list of m.values()) list.sort((a, b) => a[1].at - b[1].at);
-    return m;
-  }, [allMarks, documentId]);
-  const undo = useMemo(
-    () => new Y.UndoManager(marksMap, { trackedOrigins: new Set([MINE]), captureTimeout: 0 }),
-    [marksMap],
-  );
-  useEffect(() => () => undo.destroy(), [undo]);
-
-  const addMark = useCallback(
-    (n: number) => (m: Pick<ReaderMark, 'kind' | 'color' | 'width' | 'rects' | 'points'>) =>
-      doc.transact(
-        () =>
-          marksMap.set(crypto.randomUUID(), {
-            ...m,
-            doc: documentId,
-            page: n,
-            by: meId,
-            at: Date.now(),
-          }),
-        MINE,
-      ),
-    [doc, marksMap, documentId, meId],
-  );
-  const removeMarks = useCallback(
-    (ids: string[]) =>
-      doc.transact(() => {
-        for (const id of ids) marksMap.delete(id);
-      }, MINE),
-    [doc, marksMap],
+  const marks = useMarks({
+    doc,
+    notebook,
+    documentId,
+    meId,
+    meName,
+    canDraw,
+  });
+  const marksByPage = marks.byPage;
+  // New marks: for everyone, or only you (always only you on a view-only board).
+  const [visibility, setVisibility] = useState<Visibility>(canDraw ? 'everyone' : 'me');
+  useEffect(() => {
+    if (!canDraw) setVisibility('me');
+  }, [canDraw]);
+  const privateHint = useRef(false);
+  const fillText = useCallback(
+    (id: string, text: string) => marks.update(id, { text }, false),
+    [marks.update],
   );
 
+  // The highlight whose card is open.
+  const [picked, setPicked] = useState<{ id: string; page: number } | null>(null);
+  const pickedEntry = picked
+    ? marksByPage.get(picked.page)?.find(([id]) => id === picked.id)
+    : null;
+  // It was erased (here or by someone else): close its card.
+  useEffect(() => {
+    if (picked && !pickedEntry) setPicked(null);
+  }, [picked, pickedEntry]);
+
+  /* ------------------------------------------------------------ flashcards */
+
+  const cards = useCards(notebook, documentId);
+  const [draft, setDraft] = useState<CardDraft | null>(null);
+  const [studying, setStudying] = useState(false);
+
+  const pickedCard = pickedEntry ? (
+    <MarkCard
+      key={pickedEntry[0]}
+      mark={pickedEntry[1]}
+      isPrivate={marks.privateIds.has(pickedEntry[0])}
+      canEdit={marks.canEdit(pickedEntry[0])}
+      meId={meId}
+      onChange={(patch) => marks.update(pickedEntry[0], patch)}
+      onDelete={() => {
+        marks.remove([pickedEntry[0]]);
+        setPicked(null);
+      }}
+      onFlashcard={() => {
+        const m = pickedEntry[1];
+        setDraft({
+          doc: documentId,
+          page: m.page,
+          mark: pickedEntry[0],
+          front: '',
+          back: [m.text, m.note].filter(Boolean).join('\n\n'),
+        });
+        setPicked(null);
+      }}
+      onClose={() => setPicked(null)}
+    />
+  ) : null;
+
+  /* ------------------------------------------------------------ reading progress */
+
+  const progressMap = useMemo(
+    () => notebook?.getMap<ReadingProgress>(NOTEBOOK.progress) ?? null,
+    [notebook],
+  );
+  const progress = useYMap<ReadingProgress>(notebook, NOTEBOOK.progress).find(
+    ([id]) => id === documentId,
+  )?.[1];
+
+  // The board's bookmarks, and your own (on a view-only board you can't add to the board's).
   const bookmarksMap = useMemo(() => doc.getMap<ReaderBookmark>(DOC.bookmarks), [doc]);
-  const bookmarks = useYMap<ReaderBookmark>(doc, DOC.bookmarks)
+  const ownBookmarksMap = useMemo(
+    () => notebook?.getMap<ReaderBookmark>(NOTEBOOK.bookmarks) ?? null,
+    [notebook],
+  );
+  const sharedBookmarks = useYMap<ReaderBookmark>(doc, DOC.bookmarks);
+  const ownBookmarks = useYMap<ReaderBookmark>(notebook, NOTEBOOK.bookmarks);
+  const privateBookmarks = useMemo(() => new Set(ownBookmarks.map(([id]) => id)), [ownBookmarks]);
+  const bookmarks = [...sharedBookmarks, ...ownBookmarks]
     .filter(([, b]) => b.doc === documentId)
     .sort((a, b) => a[1].page - b[1].page);
+  /** The map a bookmark lives in, if you may change it. */
+  const bookmarkMap = (id: string) =>
+    privateBookmarks.has(id) ? ownBookmarksMap : canDraw ? bookmarksMap : null;
   const shown = spread ? [page, page + 1].filter((n) => n <= pages) : [page];
   const bookmarkHere = bookmarks.find(([, b]) => shown.includes(b.page));
   const toggleBookmark = () => {
-    if (bookmarkHere) bookmarksMap.delete(bookmarkHere[0]);
-    else {
-      bookmarksMap.set(crypto.randomUUID(), {
-        doc: documentId,
-        page,
-        name: `Page ${page}`,
-        by: meId,
-        at: Date.now(),
-      });
-      toast.message(`Bookmarked page ${page}`, {
-        description: 'Name it in Bookmarks, in the contents on the left.',
-        action: { label: 'Bookmarks', onClick: () => setContents('bookmarks') },
-      });
+    if (bookmarkHere) {
+      bookmarkMap(bookmarkHere[0])?.delete(bookmarkHere[0]);
+      return;
     }
+    const target = canDraw ? bookmarksMap : ownBookmarksMap;
+    if (!target) return;
+    target.set(crypto.randomUUID(), {
+      doc: documentId,
+      page,
+      name: `Page ${page}`,
+      by: meId,
+      at: Date.now(),
+    });
+    toast.message(`Bookmarked page ${page}`, {
+      description: canDraw
+        ? 'Everyone on the board sees it. Name it in Bookmarks.'
+        : 'Only you see it. Name it in Bookmarks.',
+      action: { label: 'Bookmarks', onClick: () => setContents('bookmarks') },
+    });
   };
+
+  // A page counts as read once it's been on screen a little while.
+  const shownKey = shown.join(',');
+  useEffect(() => {
+    if (!progressMap || !pdf) return;
+    const t = setTimeout(() => {
+      let read = progressMap.get(documentId)?.read ?? '';
+      for (const n of shownKey.split(',').map(Number)) read = addPage(read, n);
+      progressMap.set(documentId, { read, last: page, at: Date.now() });
+    }, READ_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [progressMap, pdf, documentId, shownKey, page]);
+
+  // Continue where you left off on another device: this browser had no place for it.
+  const placedFromNotebook = useRef(hasSavedPage(boardId, documentId) || Boolean(leader));
+  useEffect(() => {
+    if (placedFromNotebook.current || !progress || !pdf || !view.h) return;
+    placedFromNotebook.current = true;
+    if (progress.last > 1 && page === 1) goTo(progress.last, false);
+  }, [progress, pdf, view.h, page, goTo]);
 
   /* ------------------------------------------------------------ lasers */
 
@@ -666,8 +752,8 @@ function DocumentView(
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
-      if (e.shiftKey) undo.redo();
-      else undo.undo();
+      if (e.shiftKey) marks.redo();
+      else marks.undo();
       return;
     }
     if (mod && e.key.toLowerCase() === 'f') {
@@ -718,7 +804,7 @@ function DocumentView(
       return;
     }
     const pick = TOOLS.find((x) => x.key === e.key.toLowerCase());
-    if (pick && (canDraw || !pick.marks)) setTool(pick.tool);
+    if (pick && (canDraw || !pick.board)) setTool(pick.tool);
   };
 
   // Ctrl/⌘ + wheel (and trackpad pinch) zooms the pages, not the browser.
@@ -749,13 +835,27 @@ function DocumentView(
     scale,
     size: sizeOf(n),
     marks: marksByPage.get(n) ?? [],
-    tool: canDraw || tool === 'select' || tool === 'laser' ? tool : 'select',
+    tool: canDraw || tool !== 'snip' ? tool : 'select',
     color,
     query: contents === 'search' ? query : undefined,
     lasers: lasersOn(n),
     onSize,
-    onAdd: canDraw ? addMark(n) : undefined,
-    onRemove: canDraw ? removeMarks : undefined,
+    onAdd: (m: NewMark) => {
+      const id = marks.add(n, m, visibility);
+      if (id && visibility === 'me' && canDraw && !privateHint.current) {
+        privateHint.current = true;
+        toast.message('Only you see this mark', {
+          description: 'It’s in your own notebook. Switch to “Everyone” to share marks.',
+        });
+      }
+      return id;
+    },
+    onMissingText: fillText,
+    highlightColor: colors.highlight,
+    onRemove: marks.remove,
+    picked: picked?.page === n ? picked.id : null,
+    onPick: (id: string | null) => setPicked(id ? { id, page: n } : null),
+    card: picked?.page === n ? pickedCard : null,
     onLaser: (at: { x: number; y: number } | null) => sendLaser(at && { page: n, ...at }),
     onSnip: canDraw
       ? (r: { x: number; y: number; w: number; h: number }) => {
@@ -853,7 +953,7 @@ function DocumentView(
               <LibraryIcon />
             </IconButton>
             <IconButton
-              label={contents ? 'Hide contents' : 'Pages, search and bookmarks'}
+              label={contents ? 'Hide contents' : 'Pages, search, notes, bookmarks and flashcards'}
               active={Boolean(contents)}
               onClick={() => setContents((c) => (c ? null : 'pages'))}
             >
@@ -863,15 +963,14 @@ function DocumentView(
         }
         right={
           <>
-            {canDraw && (
-              <IconButton
-                label={bookmarkHere ? 'Remove bookmark' : 'Bookmark this page'}
-                active={Boolean(bookmarkHere)}
-                onClick={toggleBookmark}
-              >
-                <Bookmark className={cn(bookmarkHere && 'fill-current')} />
-              </IconButton>
-            )}
+            <IconButton
+              label={bookmarkHere ? 'Remove bookmark' : 'Bookmark this page'}
+              active={Boolean(bookmarkHere)}
+              disabled={Boolean(bookmarkHere && !bookmarkMap(bookmarkHere[0]))}
+              onClick={toggleBookmark}
+            >
+              <Bookmark className={cn(bookmarkHere && 'fill-current')} />
+            </IconButton>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Reading options">
@@ -914,7 +1013,9 @@ function DocumentView(
               pdf={pdf}
               page={page}
               bookmarks={bookmarks}
-              canEdit={canDraw}
+              canEdit={(id) => Boolean(bookmarkMap(id))}
+              privateBookmarks={privateBookmarks}
+              overlay={mobile}
               query={query}
               onQuery={setQuery}
               onGo={(n) => {
@@ -922,10 +1023,66 @@ function DocumentView(
                 if (mobile) setContents(null);
               }}
               onRename={(id, name) => {
-                const b = bookmarksMap.get(id);
-                if (b) bookmarksMap.set(id, { ...b, name });
+                const map = bookmarkMap(id);
+                const b = map?.get(id);
+                if (map && b) map.set(id, { ...b, name });
               }}
-              onRemove={(id) => bookmarksMap.delete(id)}
+              onRemove={(id) => bookmarkMap(id)?.delete(id)}
+              read={progress?.read ?? ''}
+              notes={
+                <NotesTab
+                  title={meta.name}
+                  marks={marks.all}
+                  privateIds={marks.privateIds}
+                  meId={meId}
+                  onOpen={(id, n) => {
+                    goTo(n);
+                    const m = marks.all.find(([k]) => k === id)?.[1];
+                    const y = m?.rects?.[0]?.[1] ?? 0;
+                    // Bring the highlight itself into view, then open its card.
+                    if (mode === 'scroll')
+                      requestAnimationFrame(() =>
+                        scrollToPage(n, Math.max(0, (y - 60) / sizeOf(n).h)),
+                      );
+                    setPicked({ id, page: n });
+                    if (mobile) setContents(null);
+                  }}
+                />
+              }
+              cards={
+                <CardsTab
+                  cards={cards}
+                  page={page}
+                  onNew={() => setDraft({ doc: documentId, page, front: '', back: '' })}
+                  onEdit={(id) => {
+                    const c = cards.find(([k]) => k === id)?.[1];
+                    if (c)
+                      setDraft({
+                        id,
+                        doc: c.doc,
+                        page: c.page,
+                        mark: c.mark,
+                        front: c.front,
+                        back: c.back,
+                      });
+                  }}
+                  onDelete={(id) => {
+                    const map = notebook?.getMap<Flashcard>(NOTEBOOK.cards);
+                    const was = map?.get(id);
+                    if (!map || !was) return;
+                    map.delete(id);
+                    toast.message('Flashcard deleted', {
+                      action: { label: 'Undo', onClick: () => map.set(id, was) },
+                    });
+                  }}
+                  onStudy={() => setStudying(true)}
+                  onGo={(n) => {
+                    goTo(n);
+                    if (mobile) setContents(null);
+                  }}
+                />
+              }
+              dueCards={cards.filter(([, c]) => c.due <= Date.now()).length}
             />
           )}
           <div className="relative min-w-0 flex-1">
@@ -953,11 +1110,34 @@ function DocumentView(
                   setZoom((z) => [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? z)
                 }
                 onZoomFit={() => setZoom(1)}
+                visibility={MARKING.includes(tool) ? visibility : null}
+                onVisibility={setVisibility}
               />
             )}
           </div>
         </div>
       </Shell>
+      <CardEditor
+        draft={draft}
+        onSave={(d) => {
+          if (!notebook) return;
+          saveCard(notebook, d);
+          if (!d.id)
+            toast.success('Flashcard saved', {
+              description: 'It’s in Flashcards, in the contents on the left.',
+              action: { label: 'Study now', onClick: () => setStudying(true) },
+            });
+        }}
+        onClose={() => setDraft(null)}
+      />
+      <StudyDialog
+        open={studying}
+        notebook={notebook}
+        cards={cards}
+        title={meta.name}
+        onGo={(n) => goTo(n)}
+        onClose={() => setStudying(false)}
+      />
     </div>
   );
 }
@@ -977,6 +1157,8 @@ function Toolbar({
   onZoomIn,
   onZoomOut,
   onZoomFit,
+  visibility,
+  onVisibility,
 }: {
   tool: ReaderTool;
   onTool: (t: ReaderTool) => void;
@@ -991,6 +1173,9 @@ function Toolbar({
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomFit: () => void;
+  /** Who sees the marks you're about to make (null: the tool in hand makes none). */
+  visibility: Visibility | null;
+  onVisibility: (v: Visibility) => void;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   const icons: Record<ReaderTool, React.ReactNode> = {
@@ -1003,10 +1188,10 @@ function Toolbar({
     snip: <Scissors />,
   };
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2">
+    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-2">
       <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border bg-card/95 p-1 shadow-lg backdrop-blur">
         <fieldset className="flex items-center gap-0.5" aria-label="Reading tools">
-          {TOOLS.filter((t) => canDraw || !t.marks).map((t) => (
+          {TOOLS.filter((t) => canDraw || !t.board).map((t) => (
             <IconButton
               key={t.tool}
               side="top"
@@ -1021,24 +1206,25 @@ function Toolbar({
         {color && (
           <>
             <span className="mx-0.5 h-6 w-px bg-border" aria-hidden />
-            <fieldset className="flex items-center gap-1 px-0.5" aria-label="Colour">
-              {COLORS.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  aria-label={c.name}
-                  aria-pressed={c.value === color}
-                  title={c.name}
-                  onClick={() => onColor(c.value)}
-                  className={cn(
-                    'size-5 rounded-full border border-black/15 ring-offset-2 ring-offset-card transition-transform hover:scale-110 dark:border-white/25',
-                    c.value === color && 'ring-2 ring-foreground/70',
-                  )}
-                  style={{ background: c.value }}
-                />
-              ))}
-            </fieldset>
+            <ColorDots value={color} onChange={onColor} />
           </>
+        )}
+        {visibility && (
+          <IconButton
+            side="top"
+            label={
+              !canDraw
+                ? 'Only you see your marks: the board is view-only'
+                : visibility === 'me'
+                  ? 'Only you see new marks. Click to share them with everyone'
+                  : 'Everyone sees new marks. Click to keep them to yourself'
+            }
+            active={visibility === 'me'}
+            disabled={!canDraw}
+            onClick={() => onVisibility(visibility === 'me' ? 'everyone' : 'me')}
+          >
+            {visibility === 'me' ? <Lock /> : <Users />}
+          </IconButton>
         )}
         <span className="mx-0.5 h-6 w-px bg-border" aria-hidden />
         <div className="flex items-center gap-0.5">

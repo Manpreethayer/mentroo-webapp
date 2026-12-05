@@ -76,6 +76,13 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   with whoever you follow, and the laser works on pages; the host's page is also written to the
   doc, so recordings show what was being read. "Continue where I left off" is kept per browser.
   A page, or a part of one with its marks, can be copied onto the board as an image.
+- **Your notebook.** Next to the board's shared doc, each person has a private Yjs doc on each
+  board, named `<boardId>.<userId>` (`notebooks` table): their own marks, how far they've read
+  each PDF, and their flashcards. Only they can open it (the collab server checks the name
+  against their sign-in), it's writable even on a view-only board, it isn't recorded, and it
+  syncs across their devices. In the reader, new marks go to everyone or only you; click a
+  highlight to add a note or make a flashcard. Notes list and export as Markdown. Flashcards use
+  a simple Leitner schedule (`lib/flashcards.ts`).
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an

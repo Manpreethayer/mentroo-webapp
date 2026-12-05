@@ -106,10 +106,13 @@ export function CallDock({
   call,
   recording,
   presenting,
+  compact = false,
 }: {
   call: BoardCall;
   recording: boolean;
   presenting: boolean;
+  /** Something covers the board on a small screen (the reader): Join call shrinks to an icon. */
+  compact?: boolean;
 }) {
   const s = useCall(call);
   const inCall = s.status === 'joined' || s.status === 'reconnecting';
@@ -327,11 +330,15 @@ export function CallDock({
           </>
         ) : (
           <Button
-            className="h-9 bg-brand-fill px-4 text-brand-fill-foreground hover:bg-brand-fill/85"
+            className={cn(
+              'h-9 bg-brand-fill text-brand-fill-foreground hover:bg-brand-fill/85',
+              compact ? 'w-9 px-0' : 'px-4',
+            )}
+            aria-label={compact ? 'Join call' : undefined}
             disabled={s.status === 'joining'}
             onClick={() => void call.join()}
           >
-            <Video /> {s.status === 'joining' ? 'Joining…' : 'Join call'}
+            <Video /> {!compact && (s.status === 'joining' ? 'Joining…' : 'Join call')}
           </Button>
         )}
       </div>

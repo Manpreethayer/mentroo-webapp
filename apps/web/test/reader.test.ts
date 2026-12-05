@@ -1,6 +1,7 @@
 import { DOC, type DocumentMeta, type ReaderMark, type ReaderPosition } from '@mentroo/shared';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { byPosition, notesMarkdown } from '../src/components/reader/notes';
 import { readingAt, sameReading } from '../src/components/reader/reading';
 
 const mark = (doc: string, page: number, at: number): ReaderMark => ({
@@ -44,5 +45,43 @@ describe('recordings of reading', () => {
 
     reading.set('host', { doc: 'book', page: 12, open: false });
     expect(readingAt(doc)).toBeNull();
+  });
+});
+
+describe('notes export', () => {
+  it('lists highlights page by page, top to bottom, with their notes', () => {
+    const h = (page: number, y: number, text: string, note?: string): ReaderMark => ({
+      ...mark('book', page, 0),
+      kind: 'highlight',
+      rects: [[10, y, 100, 12]],
+      text,
+      ...(note && { note }),
+    });
+    const items: [string, ReaderMark][] = [
+      ['c', h(3, 50, 'Later page')],
+      ['b', h(1, 300, 'Lower down', 'Remember this')],
+      ['a', h(1, 100, 'Near the top')],
+    ];
+    items.sort((x, y) => byPosition(x[1], y[1]));
+    expect(notesMarkdown('Physics', items)).toBe(
+      [
+        '# Physics',
+        '',
+        'Highlights and notes from Mentroo',
+        '',
+        '## Page 1',
+        '',
+        '> Near the top',
+        '',
+        '> Lower down',
+        '',
+        'Remember this',
+        '',
+        '## Page 3',
+        '',
+        '> Later page',
+        '',
+      ].join('\n'),
+    );
   });
 });

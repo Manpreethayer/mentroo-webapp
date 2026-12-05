@@ -50,6 +50,13 @@
       "when": 1796447416358,
       "tag": "0006_board_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796449209624,
+      "tag": "0007_notebooks",
+      "breakpoints": true
     }
   ]
 }

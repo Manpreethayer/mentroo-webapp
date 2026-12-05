@@ -1,14 +1,26 @@
 'use client';
 
 import type { ReaderBookmark } from '@mentroo/shared';
-import { Bookmark, Search, X } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  GalleryVerticalEnd,
+  Layers,
+  Lock,
+  type LucideIcon,
+  NotebookPen,
+  Search,
+  X,
+} from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { countPages, parseRanges } from '@/lib/page-ranges';
 import { pageText } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
 
-export type ContentsTab = 'pages' | 'search' | 'bookmarks';
+export type ContentsTab = 'pages' | 'search' | 'notes' | 'bookmarks' | 'cards';
 
 const THUMB_W = 92;
 
@@ -18,12 +30,14 @@ function Thumb({
   number,
   active,
   bookmarked,
+  read,
   onClick,
 }: {
   pdf: PDFDocumentProxy;
   number: number;
   active: boolean;
   bookmarked: boolean;
+  read: boolean;
   onClick: () => void;
 }) {
   const box = useRef<HTMLButtonElement>(null);
@@ -84,8 +98,14 @@ function Thumb({
           <Bookmark className="absolute top-0 right-1 size-4 fill-highlight stroke-highlight-foreground/60" />
         )}
       </span>
-      <span className={cn('tabular-nums', active ? 'font-medium' : 'text-muted-foreground')}>
+      <span
+        className={cn(
+          'flex items-center gap-0.5 tabular-nums',
+          active ? 'font-medium' : 'text-muted-foreground',
+        )}
+      >
         {number}
+        {read && <Check className="size-3 text-brand" aria-label="read" />}
       </span>
     </button>
   );
@@ -95,13 +115,19 @@ function Pages({
   pdf,
   page,
   bookmarked,
+  read,
   onGo,
 }: {
   pdf: PDFDocumentProxy;
   page: number;
   bookmarked: Set<number>;
+  read: string;
   onGo: (page: number) => void;
 }) {
+  const ranges = parseRanges(read);
+  const isRead = (n: number) => ranges.some(([a, b]) => n >= a && n <= b);
+  const count = countPages(read);
+  const percent = Math.min(100, Math.round((count / pdf.numPages) * 100));
   const list = useRef<HTMLDivElement>(null);
   // Keep the page you're on in view as you read.
   useEffect(() => {
@@ -110,19 +136,33 @@ function Pages({
       ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [page]);
   return (
-    <div ref={list} className="grid min-h-0 flex-1 justify-center overflow-y-auto p-2">
-      {Array.from({ length: pdf.numPages }, (_, i) => i + 1).map((n) => (
-        <div key={n} data-thumb={n}>
-          <Thumb
-            pdf={pdf}
-            number={n}
-            active={n === page}
-            bookmarked={bookmarked.has(n)}
-            onClick={() => onGo(n)}
-          />
+    <>
+      <div className="px-3 pb-2">
+        <div className="mb-1 text-muted-foreground text-xs">
+          You’ve read {count} of {pdf.numPages} pages ({percent}%)
         </div>
-      ))}
-    </div>
+        <div className="h-1 overflow-hidden rounded-full bg-muted">
+          <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+      <div
+        ref={list}
+        className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] justify-items-center overflow-y-auto p-2 pt-0"
+      >
+        {Array.from({ length: pdf.numPages }, (_, i) => i + 1).map((n) => (
+          <div key={n} data-thumb={n}>
+            <Thumb
+              pdf={pdf}
+              number={n}
+              active={n === page}
+              bookmarked={bookmarked.has(n)}
+              read={isRead(n)}
+              onClick={() => onGo(n)}
+            />
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -250,12 +290,14 @@ function SearchTab({
 function Bookmarks({
   bookmarks,
   canEdit,
+  privateIds,
   onGo,
   onRename,
   onRemove,
 }: {
   bookmarks: [string, ReaderBookmark][];
-  canEdit: boolean;
+  canEdit: (id: string) => boolean;
+  privateIds: Set<string>;
   onGo: (page: number) => void;
   onRename: (id: string, name: string) => void;
   onRemove: (id: string) => void;
@@ -263,7 +305,7 @@ function Bookmarks({
   if (!bookmarks.length)
     return (
       <p className="p-4 text-muted-foreground text-sm">
-        No bookmarks yet.{canEdit && ' Use the bookmark button above a page to mark it.'}
+        No bookmarks yet. Use the bookmark button at the top to mark a page.
       </p>
     );
   return (
@@ -277,7 +319,10 @@ function Bookmarks({
           >
             p. {b.page}
           </button>
-          {canEdit ? (
+          {privateIds.has(id) && (
+            <Lock className="size-3 shrink-0 text-muted-foreground" aria-label="Only you" />
+          )}
+          {canEdit(id) ? (
             <input
               defaultValue={b.name}
               aria-label={`Name of the bookmark on page ${b.page}`}
@@ -300,7 +345,7 @@ function Bookmarks({
               {b.name}
             </button>
           )}
-          {canEdit && (
+          {canEdit(id) && (
             <button
               type="button"
               aria-label={`Remove the bookmark on page ${b.page}`}
@@ -316,7 +361,15 @@ function Bookmarks({
   );
 }
 
-/** The reader's left column: pages in miniature, search, bookmarks. */
+const TABS: { tab: ContentsTab; label: string; icon: LucideIcon }[] = [
+  { tab: 'pages', label: 'Pages', icon: GalleryVerticalEnd },
+  { tab: 'search', label: 'Search', icon: Search },
+  { tab: 'notes', label: 'Highlights and notes', icon: NotebookPen },
+  { tab: 'bookmarks', label: 'Bookmarks', icon: Bookmark },
+  { tab: 'cards', label: 'Flashcards', icon: Layers },
+];
+
+/** The reader's left column: pages, search, highlights and notes, bookmarks, flashcards. */
 export function Contents({
   tab,
   onTab,
@@ -324,68 +377,101 @@ export function Contents({
   page,
   bookmarks,
   canEdit,
+  privateBookmarks,
+  overlay,
   query,
   onQuery,
   onGo,
   onRename,
   onRemove,
+  read,
+  notes,
+  cards,
+  dueCards,
 }: {
   tab: ContentsTab;
   onTab: (tab: ContentsTab) => void;
   pdf: PDFDocumentProxy;
   page: number;
   bookmarks: [string, ReaderBookmark][];
-  canEdit: boolean;
+  canEdit: (id: string) => boolean;
+  privateBookmarks: Set<string>;
+  /** Phones: over the page, full width, instead of beside it. */
+  overlay?: boolean;
   query: string;
   onQuery: (q: string) => void;
   onGo: (page: number) => void;
   onRename: (id: string, name: string) => void;
   onRemove: (id: string) => void;
+  /** Pages you've read, as ranges. */
+  read: string;
+  notes: React.ReactNode;
+  cards: React.ReactNode;
+  dueCards: number;
 }) {
-  const tabs: [ContentsTab, string][] = [
-    ['pages', 'Pages'],
-    ['search', 'Search'],
-    ['bookmarks', `Bookmarks${bookmarks.length ? ` ${bookmarks.length}` : ''}`],
-  ];
+  const current = TABS.find((t) => t.tab === tab);
   return (
-    <div className="flex w-56 shrink-0 flex-col border-r bg-card/60">
+    <div
+      className={cn(
+        'flex flex-col',
+        overlay ? 'absolute inset-0 z-20 bg-background' : 'w-60 shrink-0 border-r bg-card/60',
+      )}
+    >
       <div role="tablist" aria-label="Contents" className="flex gap-0.5 border-b p-1">
-        {tabs.map(([t, label]) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => onTab(t)}
-            className={cn(
-              'flex-1 rounded-md px-1.5 py-1 text-xs transition-colors',
-              tab === t
-                ? 'bg-secondary font-medium text-secondary-foreground'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
-          >
-            {label}
-          </button>
-        ))}
+        {TABS.map(({ tab: t, label, icon: Icon }) => {
+          const badge = t === 'cards' ? dueCards : t === 'bookmarks' ? bookmarks.length : 0;
+          return (
+            <Tooltip key={t}>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  aria-label={label}
+                  onClick={() => onTab(t)}
+                  className={cn(
+                    'relative flex flex-1 items-center justify-center rounded-md py-1.5 transition-colors [&_svg]:size-4',
+                    tab === t
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
+                >
+                  <Icon />
+                  {badge > 0 && (
+                    <span className="absolute top-0 right-0.5 min-w-3.5 rounded-full bg-brand px-1 font-medium text-[10px] text-brand-foreground leading-3.5">
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+          );
+        })}
       </div>
+      <div className="px-3 pt-2 pb-0.5 font-medium text-xs">{current?.label}</div>
       {tab === 'pages' && (
         <Pages
           pdf={pdf}
           page={page}
           bookmarked={new Set(bookmarks.map(([, b]) => b.page))}
+          read={read}
           onGo={onGo}
         />
       )}
       {tab === 'search' && <SearchTab pdf={pdf} query={query} onQuery={onQuery} onGo={onGo} />}
+      {tab === 'notes' && notes}
       {tab === 'bookmarks' && (
         <Bookmarks
           bookmarks={bookmarks}
           canEdit={canEdit}
+          privateIds={privateBookmarks}
           onGo={onGo}
           onRename={onRename}
           onRemove={onRemove}
         />
       )}
+      {tab === 'cards' && cards}
     </div>
   );
 }

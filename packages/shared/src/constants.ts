@@ -23,6 +23,23 @@ export const LIMITS = {
   documentName: 120,
 } as const;
 
+/**
+ * A person's own notebook on a board: a second Yjs doc, named `<boardId>.<userId>`, that only
+ * they can open (see `notebookName`).
+ */
+export const NOTEBOOK = {
+  /** Y.Map<markId, ReaderMark>: marks only you see. */
+  marks: 'marks',
+  /** Y.Map<documentId, ReadingProgress>. */
+  progress: 'progress',
+  /** Y.Map<cardId, Flashcard>. */
+  cards: 'cards',
+  /** Y.Map<bookmarkId, ReaderBookmark>: yours, where you can't add to the board's. */
+  bookmarks: 'bookmarks',
+} as const;
+
+export const notebookName = (boardId: string, userId: string) => `${boardId}.${userId}`;
+
 /** The Yjs document layout every client and the server agree on. */
 export const DOC = {
   /** Y.Map<elementId, ExcalidrawElement as JSON> */

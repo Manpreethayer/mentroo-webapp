@@ -3,17 +3,19 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import {
+  and,
   asc,
   boardMembers,
   boards,
   createDb,
   eq,
+  notebooks,
   profiles,
   sessions,
   sessionUpdates,
 } from '@mentroo/db';
 import { testDatabase } from '@mentroo/db/testing';
-import { PEOPLE_CHANNEL, type PeopleSignal, SESSION_CHANNEL } from '@mentroo/shared';
+import { notebookName, PEOPLE_CHANNEL, type PeopleSignal, SESSION_CHANNEL } from '@mentroo/shared';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
@@ -52,12 +54,12 @@ describe.skipIf(!pg)('two collab servers', () => {
   const asha = randomUUID();
   const ravi = randomUUID();
 
-  function connect(userId: string, port: number) {
+  function connect(userId: string, port: number, name: string = boardId) {
     const events: string[] = [];
     const doc = new Y.Doc();
     const provider = new HocuspocusProvider({
       url: `ws://127.0.0.1:${port}`,
-      name: boardId,
+      name,
       document: doc,
       token: tokenFor(userId),
       onStateless: ({ payload }) => events.push(JSON.parse(payload).type),
@@ -180,5 +182,34 @@ describe.skipIf(!pg)('two collab servers', () => {
     expect(a.events).toEqual(['call.muted', 'board.removed']);
     expect(h.events).toEqual([]);
     expect(r.events).toEqual([]);
+  });
+
+  it('keeps each notebook private, writable on a view-only board, and saved', async () => {
+    await db.update(boards).set({ everyoneCanDraw: false }).where(eq(boards.id, boardId));
+    const mine = notebookName(boardId, ravi);
+
+    // Someone else's notebook doesn't open, not even for the host.
+    const snoop = connect(host, PORTS[0], mine);
+    let refused = false;
+    snoop.provider.on('authenticationFailed', () => {
+      refused = true;
+    });
+    await until('refused', () => refused);
+    snoop.provider.destroy();
+
+    const r = connect(ravi, PORTS[1], mine);
+    await until('synced', () => r.provider.isSynced);
+    r.doc.getMap('marks').set('m1', { note: 'mine' });
+    await until('saved', async () => {
+      const [row] = await db
+        .select()
+        .from(notebooks)
+        .where(and(eq(notebooks.boardId, boardId), eq(notebooks.userId, ravi)));
+      if (!row) return false;
+      const saved = new Y.Doc();
+      Y.applyUpdate(saved, row.state);
+      return saved.getMap('marks').has('m1');
+    });
+    r.provider.destroy();
   });
 });

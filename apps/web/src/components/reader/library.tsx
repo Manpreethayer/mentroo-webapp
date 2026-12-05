@@ -1,6 +1,13 @@
 'use client';
 
-import { DOC, type DocumentMeta, LIMITS } from '@mentroo/shared';
+import {
+  DOC,
+  type DocumentMeta,
+  type Flashcard,
+  LIMITS,
+  NOTEBOOK,
+  type ReadingProgress,
+} from '@mentroo/shared';
 import { FileText, FileUp, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -14,9 +21,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
+import { countPages } from '@/lib/page-ranges';
 import { forgetPdf, PdfUploadError, uploadPdf } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
-import { lastPage } from './progress';
 import { useYMap } from './use-ymap';
 
 const sizeOf = (bytes: number) =>
@@ -57,9 +64,17 @@ export function useAddPdf(boardId: string, doc: Y.Doc | null, meId: string) {
 }
 
 /** Take a PDF off the board: the file, and everyone's marks and bookmarks on it. */
-export async function removePdf(boardId: string, doc: Y.Doc, id: string) {
+export async function removePdf(boardId: string, doc: Y.Doc, id: string, notebook: Y.Doc | null) {
   await api.documents.remove(boardId, id);
   forgetPdf(boardId, id);
+  // Your own marks, progress and cards on it (other people's go unseen: the PDF is gone).
+  notebook?.transact(() => {
+    notebook.getMap(NOTEBOOK.progress).delete(id);
+    for (const name of [NOTEBOOK.marks, NOTEBOOK.cards]) {
+      const map = notebook.getMap<{ doc: string }>(name);
+      for (const [k, v] of map.entries()) if (v.doc === id) map.delete(k);
+    }
+  });
   doc.transact(() => {
     doc.getMap(DOC.documents).delete(id);
     for (const name of [DOC.marks, DOC.bookmarks]) {
@@ -79,6 +94,7 @@ export function Library({
   meId,
   isOwner,
   canDraw,
+  notebook,
   onOpen,
 }: {
   boardId: string;
@@ -86,8 +102,14 @@ export function Library({
   meId: string;
   isOwner: boolean;
   canDraw: boolean;
+  notebook: Y.Doc | null;
   onOpen: (id: string) => void;
 }) {
+  const reading = new Map(useYMap<ReadingProgress>(notebook, NOTEBOOK.progress));
+  const allCards = useYMap<Flashcard>(notebook, NOTEBOOK.cards);
+  const now = Date.now();
+  const due = new Map<string, number>();
+  for (const [, c] of allCards) if (c.due <= now) due.set(c.doc, (due.get(c.doc) ?? 0) + 1);
   const documents = useYMap<DocumentMeta>(doc, DOC.documents).sort(
     (a, b) => b[1].created - a[1].created,
   );
@@ -179,7 +201,9 @@ export function Library({
       ) : (
         <ul className="grid gap-1">
           {documents.map(([id, d]) => {
-            const last = lastPage(boardId, id);
+            const p = reading.get(id);
+            const read = p ? Math.min(100, Math.round((countPages(p.read) / d.pages) * 100)) : 0;
+            const cards = due.get(id) ?? 0;
             return (
               <li key={id} className="group flex items-center gap-1 rounded-lg hover:bg-accent">
                 <button
@@ -188,12 +212,23 @@ export function Library({
                   className="flex min-w-0 flex-1 items-center gap-3 px-2.5 py-2 text-left"
                 >
                   <FileText className="size-5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-sm">{d.name}</span>
                     <span className="block text-muted-foreground text-xs">
                       {d.pages} {d.pages === 1 ? 'page' : 'pages'} · {sizeOf(d.bytes)}
-                      {last > 1 && ` · you’re on page ${last}`}
+                      {p && ` · ${read}% read, on page ${p.last}`}
+                      {cards > 0 && ` · ${cards} ${cards === 1 ? 'card' : 'cards'} to study`}
                     </span>
+                    {p && (
+                      <span
+                        className="mt-1 block h-1 overflow-hidden rounded-full bg-muted"
+                        role="progressbar"
+                        aria-label={`${read}% read`}
+                        aria-valuenow={read}
+                      >
+                        <span className="block h-full bg-brand" style={{ width: `${read}%` }} />
+                      </span>
+                    )}
                   </span>
                 </button>
                 {(isOwner || d.addedBy === meId) && (
@@ -212,7 +247,7 @@ export function Library({
                       <DropdownMenuItem
                         variant="destructive"
                         onSelect={() =>
-                          removePdf(boardId, doc, id).catch((err) =>
+                          removePdf(boardId, doc, id, notebook).catch((err) =>
                             toast.error(
                               err instanceof Error ? err.message : 'Could not remove it.',
                             ),

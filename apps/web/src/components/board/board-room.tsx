@@ -546,6 +546,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               call={call}
               recording={Boolean(session)}
               presenting={Boolean(presentation.presenting || presentation.presenter)}
+              compact={reader.open && (narrow || readerLayout === 'full')}
             />
           )}
           <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
@@ -568,6 +569,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               boardId={board.id}
               doc={doc}
               meId={me.id}
+              meName={me.displayName}
               isOwner={isOwner}
               canDraw={canDraw}
               awareness={awareness}

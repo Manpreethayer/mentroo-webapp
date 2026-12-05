@@ -101,6 +101,24 @@ export const boardDocs = pgTable('board_docs', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Each person's own notebook on a board: their private marks, reading progress and flashcards
+ * (a Yjs doc, like the board's, that only they open). Gone with the board; kept if they're
+ * removed, so it's back if they're invited again.
+ */
+export const notebooks = pgTable(
+  'notebooks',
+  {
+    boardId: uuid('board_id')
+      .notNull()
+      .references(() => boards.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
+    state: bytea('state').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.boardId, t.userId] }), index('notebooks_user_idx').on(t.userId)],
+);
+
 /** Images on a board. The element stores `fileId`; the bytes live in object storage. */
 export const boardFiles = pgTable(
   'board_files',

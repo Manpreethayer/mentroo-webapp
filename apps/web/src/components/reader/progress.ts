@@ -11,6 +11,13 @@ export function lastPage(boardId: string, documentId: string) {
   return Number.isInteger(n) && n > 0 ? n : 1;
 }
 
+/** Whether this browser has a place for that PDF (else your notebook's, from elsewhere). */
+export function hasSavedPage(boardId: string, documentId: string) {
+  return (
+    typeof localStorage !== 'undefined' && localStorage.getItem(key(boardId, documentId)) !== null
+  );
+}
+
 export function savePage(boardId: string, documentId: string, page: number) {
   try {
     localStorage.setItem(key(boardId, documentId), String(page));

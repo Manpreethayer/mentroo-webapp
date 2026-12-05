@@ -2,6 +2,7 @@ import * as encoding from 'lib0/encoding';
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { AWARENESS, BROADCAST_STATELESS, checkMessage } from '../src/messages';
+import { parseName } from '../src/names';
 import { pruneDeleted } from '../src/prune';
 import { type LogRow, SessionLog } from '../src/session-log';
 
@@ -137,4 +138,26 @@ it('drops shapes deleted over a day ago, and keeps the rest', () => {
   els.set('drawn long ago', { isDeleted: false, updated: 0 });
   expect(pruneDeleted(doc, now)).toBe(1);
   expect([...els.keys()]).toEqual(['recent', 'drawn long ago']);
+});
+
+describe('document names', () => {
+  const board = '0b8e0c1e-5b7a-4a8e-9d2a-0f5a3c1d2e3f';
+  const user = '6f1d2c3b-4a5e-4f6a-8b7c-9d0e1f2a3b4c';
+  it('tell a board from a person’s notebook, and refuse anything else', () => {
+    expect(parseName(board)).toEqual({ kind: 'board', boardId: board });
+    expect(parseName(`${board}.${user}`)).toEqual({
+      kind: 'notebook',
+      boardId: board,
+      userId: user,
+    });
+    for (const bad of [
+      '',
+      'x',
+      `${board}.`,
+      `${board}.x`,
+      `${board}.${user}.${user}`,
+      `../${board}`,
+    ])
+      expect(parseName(bad)).toBeNull();
+  });
 });

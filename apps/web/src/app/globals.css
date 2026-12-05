@@ -549,6 +549,8 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
   forced-color-adjust: none;
   transform-origin: 0 0;
   caret-color: transparent;
+  /* Its own layer: the words inside (z-index 1) must not rise above the reader's toolbar. */
+  z-index: 0;
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));

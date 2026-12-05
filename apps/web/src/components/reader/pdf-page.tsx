@@ -1,10 +1,13 @@
 'use client';
 
 import type { ReaderMark } from '@mentroo/shared';
+import { Copy, NotebookPen } from 'lucide-react';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { pdfjs } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
+import { COLORS } from './colors';
 
 export type ReaderTool = 'select' | 'highlight' | 'pen' | 'marker' | 'eraser' | 'laser' | 'snip';
 
@@ -19,6 +22,9 @@ export interface Laser {
   x: number;
   y: number;
 }
+
+/** Room a highlight's card needs below it, else it opens above. */
+const CARD_H = 250;
 
 /** Stroke widths in PDF points (1/72 inch), so a mark is the same on every screen and zoom. */
 export const WIDTH = { pen: 1.6, marker: 11 } as const;
@@ -144,6 +150,11 @@ export function PdfPage({
   onRemove,
   onLaser,
   onSnip,
+  picked,
+  onPick,
+  card,
+  onMissingText,
+  highlightColor = COLORS[0].value,
   className,
 }: {
   pdf: PDFDocumentProxy;
@@ -160,10 +171,23 @@ export function PdfPage({
   query?: string;
   lasers?: Laser[];
   onSize?: (number: number, size: Size) => void;
-  onAdd?: (mark: Pick<ReaderMark, 'kind' | 'color' | 'width' | 'rects' | 'points'>) => void;
+  /** Returns the new mark's id (null if it couldn't be made). */
+  onAdd?: (
+    mark: Pick<ReaderMark, 'kind' | 'color' | 'width' | 'rects' | 'points' | 'text'>,
+  ) => string | null | undefined;
+  /** A highlight from before its words were kept: here they are, read off the page. */
+  onMissingText?: (id: string, text: string) => void;
+  /** The highlighter's colour, for highlights made from the selection menu. */
+  highlightColor?: string;
   onRemove?: (ids: string[]) => void;
   onLaser?: (at: { x: number; y: number } | null) => void;
   onSnip?: (region: { x: number; y: number; w: number; h: number }) => void;
+  /** The highlight whose card is open on this page, if any. */
+  picked?: string | null;
+  /** Clicking a highlight opens its card (null: clicked off any). */
+  onPick?: (id: string | null) => void;
+  /** The open highlight's card, shown under it. */
+  card?: React.ReactNode;
   className?: string;
 }) {
   const [page, setPage] = useState<PDFPageProxy | null>(null);
@@ -356,21 +380,117 @@ export function PdfPage({
   };
 
   /** Highlighter: whatever text was just selected on this page becomes a highlight. */
-  const onTextUp = () => {
-    if (tool !== 'highlight') return;
+  /**
+   * On the text: the highlighter turns what was just selected into a highlight (with its
+   * words); a plain click on a highlight opens its card.
+   */
+  /** What's selected on this page's text: its lines (in points) and its words. */
+  const readSelection = useCallback(() => {
     const sel = window.getSelection();
     const origin = root.current?.getBoundingClientRect();
-    if (!sel || sel.isCollapsed || !sel.rangeCount || !origin) return;
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !origin) return null;
     const range = sel.getRangeAt(0);
     if (
       !textBox.current?.contains(range.commonAncestorContainer) &&
       !textBox.current?.contains(range.startContainer)
     )
-      return;
+      return null;
     const rects = lineRects([...range.getClientRects()], origin, scale);
-    sel.removeAllRanges();
-    if (rects.length) onAdd?.({ kind: 'highlight', color, rects });
+    const text = sel.toString().replace(/\s+/g, ' ').trim().slice(0, 2000);
+    return rects.length ? { rects, text } : null;
+  }, [scale]);
+
+  // A selection waiting for you to say what to do with it (the menu over it).
+  const [pending, setPending] = useState<ReturnType<typeof readSelection>>(null);
+  const dragging = useRef(false);
+  const textTool = tool === 'select' || tool === 'highlight';
+  // Phones select with a long press and handles, not a drag we see end: follow the selection.
+  useEffect(() => {
+    if (!textTool) {
+      setPending(null);
+      return;
+    }
+    let t: ReturnType<typeof setTimeout>;
+    const on = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (!dragging.current) setPending(readSelection());
+      }, 250);
+    };
+    document.addEventListener('selectionchange', on);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('selectionchange', on);
+    };
+  }, [textTool, readSelection]);
+
+  const highlight = (color: string, then?: (id: string) => void) => {
+    if (!pending) return;
+    const id = onAdd?.({
+      kind: 'highlight',
+      color,
+      rects: pending.rects,
+      ...(pending.text && { text: pending.text }),
+    });
+    window.getSelection()?.removeAllRanges();
+    setPending(null);
+    if (id) then?.(id);
   };
+
+  /**
+   * On the text: the highlighter turns a selection made with the mouse straight into a
+   * highlight; otherwise a selection gets a small menu (highlight, note, copy). A plain click on
+   * a highlight opens its card.
+   */
+  const onTextUp = (e: React.PointerEvent) => {
+    dragging.current = false;
+    const got = readSelection();
+    if (!got) {
+      const origin = root.current?.getBoundingClientRect();
+      if (!origin) return;
+      const x = (e.clientX - origin.left) / scale;
+      const y = (e.clientY - origin.top) / scale;
+      const hit = [...marks]
+        .reverse()
+        .find(([, m]) => m.kind === 'highlight' && hits(m, x, y, 1 / scale));
+      onPick?.(hit?.[0] ?? null);
+      setPending(null);
+      return;
+    }
+    if (tool === 'highlight' && e.pointerType === 'mouse') {
+      onAdd?.({ kind: 'highlight', color, rects: got.rects, ...(got.text && { text: got.text }) });
+      window.getSelection()?.removeAllRanges();
+      setPending(null);
+    } else setPending(got);
+  };
+
+  // A highlight from before its words were kept: read them off the page once it's open.
+  const pickedForText = picked ? marks.find(([id]) => id === picked)?.[1] : undefined;
+  useEffect(() => {
+    void textReady;
+    if (!picked || !pickedForText?.rects || pickedForText.text || !onMissingText) return;
+    const origin = root.current?.getBoundingClientRect();
+    const spans = textBox.current?.querySelectorAll<HTMLElement>(
+      '.textLayer span:not(.markedContent)',
+    );
+    if (!origin || !spans?.length) return;
+    const words: string[] = [];
+    for (const span of spans) {
+      const r = span.getBoundingClientRect();
+      const cx = (r.left + r.width / 2 - origin.left) / scale;
+      const cy = (r.top + r.height / 2 - origin.top) / scale;
+      if (
+        pickedForText.rects.some(([x, y, w, h]) => cx >= x && cx <= x + w && cy >= y && cy <= y + h)
+      )
+        words.push(span.textContent ?? '');
+    }
+    const text = words.join(' ').replace(/\s+/g, ' ').trim();
+    if (text) onMissingText(picked, text.slice(0, 2000));
+  }, [picked, pickedForText, textReady, scale, onMissingText]);
+
+  // Where the open card sits: under its highlight's last line, inside the page.
+  const pickedMark = picked ? marks.find(([id]) => id === picked)?.[1] : undefined;
+  const lastRect = pickedMark?.rects?.[pickedMark.rects.length - 1];
 
   const textTools = tool === 'select' || tool === 'highlight';
   const width = size.w * scale;
@@ -426,6 +546,19 @@ export function PdfPage({
               strokeDasharray={`${4 / scale} ${3 / scale}`}
             />
           )}
+          {pickedMark?.rects?.map(([x, y, w, h]) => (
+            <rect
+              key={`picked${x},${y}`}
+              x={x - 1}
+              y={y - 1}
+              width={w + 2}
+              height={h + 2}
+              rx={2}
+              fill="none"
+              stroke={pickedMark.color}
+              strokeWidth={1.5 / scale}
+            />
+          ))}
           {lasers?.map((l) => (
             <circle
               key={l.id}
@@ -440,6 +573,10 @@ export function PdfPage({
       )}
       <div
         ref={textBox}
+        onPointerDown={() => {
+          dragging.current = true;
+          setPending(null);
+        }}
         onPointerUp={onTextUp}
         className={cn(
           'reader-text absolute inset-0 origin-top-left',
@@ -464,6 +601,109 @@ export function PdfPage({
           onPointerLeave={() => tool === 'laser' && onLaser?.(null)}
         />
       )}
+      {card && lastRect && (
+        <div
+          className="absolute z-20"
+          style={
+            // Near the foot of the page it opens above the highlight, so it stays on the page.
+            (lastRect[1] + lastRect[3]) * scale + CARD_H > height &&
+            (pickedMark?.rects?.[0]?.[1] ?? 0) * scale > CARD_H
+              ? {
+                  left: Math.max(4, Math.min(lastRect[0] * scale, width - 292)),
+                  top: (pickedMark?.rects?.[0]?.[1] ?? 0) * scale - 6,
+                  transform: 'translateY(-100%)',
+                }
+              : {
+                  left: Math.max(4, Math.min(lastRect[0] * scale, width - 292)),
+                  top: (lastRect[1] + lastRect[3]) * scale + 6,
+                }
+          }
+        >
+          {card}
+        </div>
+      )}
+      {pending && onAdd && (
+        <SelectionMenu
+          style={{
+            left: Math.max(4, Math.min((pending.rects[0]?.[0] ?? 0) * scale, width - 300)),
+            ...((pending.rects[0]?.[1] ?? 0) * scale > 52
+              ? { top: (pending.rects[0]?.[1] ?? 0) * scale - 46 }
+              : {
+                  top:
+                    ((pending.rects.at(-1)?.[1] ?? 0) + (pending.rects.at(-1)?.[3] ?? 0)) * scale +
+                    6,
+                }),
+          }}
+          color={highlightColor}
+          onHighlight={(c) => highlight(c)}
+          onNote={() => highlight(highlightColor, (id) => onPick?.(id))}
+          onCopy={async () => {
+            try {
+              await navigator.clipboard.writeText(pending.text);
+              toast.success('Copied');
+            } catch {
+              toast.error('Copying was blocked. Use Ctrl/⌘+C.');
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Over a text selection: highlight it in a colour, highlight it with a note, or copy it. */
+function SelectionMenu({
+  style,
+  color,
+  onHighlight,
+  onNote,
+  onCopy,
+}: {
+  style: React.CSSProperties;
+  color: string | null;
+  onHighlight: (color: string) => void;
+  onNote: () => void;
+  onCopy: () => void;
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Selected text"
+      className="absolute z-30 flex items-center gap-1 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+      style={style}
+      // Choosing mustn't clear the selection first.
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerUp={(e) => e.stopPropagation()}
+    >
+      {COLORS.slice(0, 5).map((c) => (
+        <button
+          key={c.value}
+          type="button"
+          aria-label={`Highlight ${c.name.toLowerCase()}`}
+          title={`Highlight ${c.name.toLowerCase()}`}
+          onClick={() => onHighlight(c.value)}
+          className={cn(
+            'size-6 rounded-full border border-black/15 transition-transform hover:scale-110 dark:border-white/25',
+            c.value === color && 'ring-2 ring-foreground/70 ring-offset-2 ring-offset-popover',
+          )}
+          style={{ background: c.value }}
+        />
+      ))}
+      <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
+      <button
+        type="button"
+        onClick={onNote}
+        className="flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-accent [&_svg]:size-3.5"
+      >
+        <NotebookPen /> Note
+      </button>
+      <button
+        type="button"
+        onClick={onCopy}
+        className="flex h-7 items-center gap-1 rounded-md px-2 text-xs hover:bg-accent [&_svg]:size-3.5"
+      >
+        <Copy /> Copy
+      </button>
     </div>
   );
 }
