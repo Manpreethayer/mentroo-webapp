@@ -27,6 +27,15 @@
         "source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null && pnpm --filter @mentroo/collab dev"
       ],
       "port": 4101
+    },
+    {
+      "name": "web-prod",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh >/dev/null && nvm use 24 >/dev/null && cd ~/Desktop/Mentroo/apps/web && pnpm exec next start -p 3300"
+      ],
+      "port": 3300
     }
   ]
 }

@@ -13,10 +13,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { useCaptcha } from '@/components/captcha';
 import {
   CallVisual,
   JoinVisual,
@@ -87,7 +85,7 @@ const EXTRAS = [
 ];
 
 const STEPS = [
-  { n: '1', title: 'Start a board', body: 'One click, no account.' },
+  { n: '1', title: 'Start a board', body: 'One click, no account. Saved on your device.' },
   { n: '2', title: 'Share the link', body: 'Send it to one person or a whole group.' },
   { n: '3', title: 'Talk and draw', body: 'Record it if you want to watch it later.' },
 ];
@@ -95,11 +93,11 @@ const STEPS = [
 const FAQ = [
   {
     q: 'Do the people I invite need an account?',
-    a: 'No. They open your link and type a name. You only need an account to keep boards and watch recordings, and you can start a board without one.',
+    a: 'No. They open your link and type a name. You need an account to share a board, and you can start one without.',
   },
   {
-    q: 'What happens to a board if I don’t sign up?',
-    a: 'Boards started without an account are kept for 7 days, and a recording can run for up to an hour. Sign in at any point and the board, with its recordings, becomes yours.',
+    q: 'Can I use Mentroo without an account?',
+    a: 'Yes. Boards and books you make without one stay private on your device, in that browser, and work offline. You can install Mentroo as an app. Sign in when you want to share, talk on a call, record or use them on another device.',
   },
   {
     q: 'What does a recording include?',
@@ -120,8 +118,6 @@ const FAQ = [
 ];
 
 export default function Landing() {
-  const router = useRouter();
-  const { widget, getToken } = useCaptcha();
   const [starting, setStarting] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
 
@@ -134,16 +130,13 @@ export default function Landing() {
       .then(({ data }) => setSignedIn(Boolean(data.session && !data.session.user.is_anonymous)));
   }, []);
 
+  // No account, no server: a board on this device, private and offline. Sign in to share.
   async function start() {
     setStarting(true);
     try {
-      const [{ ensureGuestSession }, { api }] = await Promise.all([
-        import('@/lib/supabase'),
-        import('@/lib/api'),
-      ]);
-      await ensureGuestSession(await getToken());
-      const board = await api.quickBoard();
-      router.push(`/b/${board.id}`);
+      const { createBoard } = await import('@/lib/local/store');
+      const board = await createBoard();
+      window.location.assign(`/local/board?id=${board.id}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not start a board.');
       setStarting(false);
@@ -243,9 +236,9 @@ export default function Landing() {
               )}
             </div>
             <p className="mt-4 text-muted-foreground text-sm">
-              Free to try. No sign-up, and the people you invite never need an account.
+              Free. No sign-up: it stays private on your device and works offline. Sign in to share
+              it.
             </p>
-            {widget}
           </div>
           <div className="mx-auto max-w-5xl px-4 pb-16 sm:px-6">
             <HeroBoard />

@@ -3,8 +3,10 @@
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { notebookName } from '@mentroo/shared';
 import { useEffect, useState } from 'react';
+import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { env } from '@/lib/env';
+import { localDocName } from '@/lib/local/store';
 import { keepLocally } from '@/lib/local-boards';
 import { accessToken } from '@/lib/supabase';
 
@@ -14,24 +16,29 @@ import { accessToken } from '@/lib/supabase';
  * this browser too (works offline, opens at once) and synced to your other devices. Nobody else
  * can open it, so it's yours even on a view-only board.
  */
-export function useNotebook(bookId: string, userId: string) {
+export function useNotebook(bookId: string, userId: string, onDevice = false) {
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   useEffect(() => {
     const d = new Y.Doc();
-    const local = keepLocally(userId, `${bookId}.notebook`, d);
-    const provider = new HocuspocusProvider({
-      url: env.collabUrl,
-      name: notebookName(bookId, userId),
-      document: d,
-      token: async () => (await accessToken()) ?? '',
-    });
+    // On this device (no account): kept here only, never synced.
+    const local = onDevice
+      ? new IndexeddbPersistence(localDocName('notebook', bookId), d)
+      : keepLocally(userId, `${bookId}.notebook`, d);
+    const provider = onDevice
+      ? null
+      : new HocuspocusProvider({
+          url: env.collabUrl,
+          name: notebookName(bookId, userId),
+          document: d,
+          token: async () => (await accessToken()) ?? '',
+        });
     setDoc(d);
     return () => {
-      provider.destroy();
+      provider?.destroy();
       void local.destroy();
       d.destroy();
       setDoc(null);
     };
-  }, [bookId, userId]);
+  }, [bookId, userId, onDevice]);
   return doc;
 }

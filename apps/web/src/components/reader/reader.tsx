@@ -56,7 +56,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { addPage } from '@/lib/page-ranges';
-import { addMissingCover, loadBook } from '@/lib/pdf';
+import { addMissingCover, loadBook, loadLocalBook } from '@/lib/pdf';
 import type { Follower } from '@/lib/room-follow';
 import { cn } from '@/lib/utils';
 import { Contents, type ContentsTab } from './contents';
@@ -166,6 +166,8 @@ export interface ReaderProps {
   onClose: () => void;
   /** Reading on your own, on the book's page: no board, no one else. */
   solo?: boolean;
+  /** The book and your notebook are kept on this device (no account). */
+  onDevice?: boolean;
   /** Reading together in the book's room: the room's own controls go in the header. */
   room?: { controls: React.ReactNode };
 }
@@ -181,6 +183,7 @@ export function SoloReader({
   mobile,
   onBack,
   onReadTogether,
+  onDevice = false,
 }: {
   book: { id: string; name: string; pages: number; mine: boolean; coverUrl: string | null };
   meId: string;
@@ -188,6 +191,8 @@ export function SoloReader({
   mobile: boolean;
   onBack: () => void;
   onReadTogether: () => void;
+  /** A book kept on this device (no account). */
+  onDevice?: boolean;
 }) {
   // No board: a doc for the shared parts that nobody else sees, and nothing is shared into.
   const alone = useMemo(() => new Y.Doc(), []);
@@ -212,7 +217,8 @@ export function SoloReader({
       meta={book}
       onLibrary={onBack}
       onReadTogether={onReadTogether}
-      needsCover={book.mine && !book.coverUrl}
+      needsCover={!onDevice && book.mine && !book.coverUrl}
+      onDevice={onDevice}
     />
   );
 }
@@ -390,8 +396,9 @@ function DocumentView(
     needsCover,
     solo = false,
     room,
+    onDevice = false,
   } = props;
-  const notebook = useNotebook(documentId, meId);
+  const notebook = useNotebook(documentId, meId, onDevice);
 
   /* ------------------------------------------------------------ the PDF */
 
@@ -402,7 +409,7 @@ function DocumentView(
     void attempt;
     let cancelled = false;
     setFailed(false);
-    loadBook(documentId).then(
+    (onDevice ? loadLocalBook(documentId) : loadBook(documentId)).then(
       (p) => {
         if (cancelled) return;
         setPdf(p);
@@ -413,7 +420,7 @@ function DocumentView(
     return () => {
       cancelled = true;
     };
-  }, [documentId, attempt, needsCover]);
+  }, [documentId, attempt, needsCover, onDevice]);
   const pages = pdf?.numPages ?? meta.pages;
   const pageNumbers = useMemo(() => Array.from({ length: pages }, (_, i) => i + 1), [pages]);
 

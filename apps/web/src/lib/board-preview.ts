@@ -13,7 +13,12 @@ const EVERY_MS = 20_000;
  * after you stop drawing (at most every 20 s) and when you leave the tab. Only what changed is
  * sent; an empty board keeps none. Light, on paper, whatever the theme (cards show it as is).
  */
-export function keepPreview(excalidraw: ExcalidrawImperativeAPI, boardId: string) {
+export function keepPreview(
+  excalidraw: ExcalidrawImperativeAPI,
+  boardId: string,
+  /** Where the picture goes: the board's card in the cloud, or this device for local boards. */
+  save: (image: Blob) => Promise<unknown> = (image) => api.boardPreview(boardId, image),
+) {
   // What this browser last sent for this board: opening an unchanged board sends nothing.
   const KEY = `mentroo:preview:${boardId}`;
   let sent = Number(localStorage.getItem(KEY) ?? -1);
@@ -42,7 +47,7 @@ export function keepPreview(excalidraw: ExcalidrawImperativeAPI, boardId: string
         quality: 0.75,
         exportPadding: 24,
       });
-      await api.boardPreview(boardId, blob);
+      await save(blob);
       sent = version;
       lastAt = Date.now();
       try {

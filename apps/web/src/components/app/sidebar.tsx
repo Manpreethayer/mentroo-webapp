@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronRight,
   ChevronsUpDown,
+  HardDrive,
   LayoutList,
   LogOut,
   type LucideIcon,
@@ -66,6 +67,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: '/dashboard/replays', label: 'Recordings', icon: PlayCircle },
   { href: '/dashboard/shared', label: 'Shared with me', icon: Users },
   { href: '/dashboard/deleted', label: 'Deleted', icon: Trash2 },
+  { href: '/local', label: 'On this device', icon: HardDrive },
 ];
 
 /**

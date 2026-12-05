@@ -1,6 +1,7 @@
 import { type Book, LIMITS } from '@mentroo/shared';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { api } from './api';
+import { getBookFile } from './local/store';
 
 type PdfJs = typeof import('pdfjs-dist');
 
@@ -62,6 +63,27 @@ export function loadBook(bookId: string) {
   return doc;
 }
 
+/** A book kept on this device (Mentroo without an account). */
+export function loadLocalBook(bookId: string) {
+  const key = `local:${bookId}`;
+  let doc = open.get(key);
+  if (doc) {
+    open.delete(key);
+    open.set(key, doc);
+    return doc;
+  }
+  doc = (async () => {
+    const [{ getDocument }, file] = await Promise.all([pdfjs(), getBookFile(bookId)]);
+    if (!file) throw new Error('This book isn’t on this device any more.');
+    // Read in place from the browser's storage, a piece at a time.
+    return getDocument({ ...OPTIONS, url: URL.createObjectURL(file) }).promise;
+  })();
+  doc.catch(() => open.delete(key));
+  open.set(key, doc);
+  while (open.size > KEEP_OPEN) forgetBook(open.keys().next().value as string);
+  return doc;
+}
+
 /** Close a book that was deleted or taken off the board. */
 export function forgetBook(bookId: string) {
   const doc = open.get(bookId);
@@ -83,32 +105,37 @@ async function coverOf(pdf: PDFDocumentProxy) {
  * Add a book to your library: read its page count here (and that it is a PDF at all) and draw
  * its cover, then send the bytes straight to storage, then let the API check them.
  */
-export async function uploadBook(
-  file: File,
-  onProgress: (fraction: number) => void,
-): Promise<Book> {
+/**
+ * Open a PDF the person picked, check it's one we can read, and draw its cover. Read from the
+ * file where it is (a blob URL), not copied into memory: books can be hundreds of MB.
+ */
+export async function readPdfFile(file: File) {
   if (file.size > LIMITS.documentBytes)
     throw new PdfUploadError(
       `That PDF is ${Math.round(file.size / 1024 / 1024)} MB. The limit is ${LIMITS.documentBytes / 1024 / 1024} MB.`,
     );
   const { getDocument } = await pdfjs();
-  let pages: number;
-  let cover: Blob | null = null;
   try {
-    // Read it from the file where it is (a blob URL), not as a copy in memory: books can be
-    // hundreds of MB.
     const local = URL.createObjectURL(file);
     const pdf = await getDocument({ ...OPTIONS, url: local }).promise.finally(() =>
       setTimeout(() => URL.revokeObjectURL(local), 60_000),
     );
-    pages = pdf.numPages;
-    cover = await coverOf(pdf).catch(() => null);
+    const pages = pdf.numPages;
+    const cover = await coverOf(pdf).catch(() => null);
     await pdf.loadingTask.destroy();
+    return { pages, cover };
   } catch (err) {
     if ((err as Error).name === 'PasswordException')
       throw new PdfUploadError('That PDF is locked with a password. Unlock it and try again.');
     throw new PdfUploadError('That file isn’t a PDF we can open.');
   }
+}
+
+export async function uploadBook(
+  file: File,
+  onProgress: (fraction: number) => void,
+): Promise<Book> {
+  const { pages, cover } = await readPdfFile(file);
   const name = file.name.replace(/\.pdf$/i, '').slice(0, LIMITS.documentName) || 'Untitled';
   const { book, uploadUrl, uploadHeaders } = await api.books.create({
     name,

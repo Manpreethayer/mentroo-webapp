@@ -94,6 +94,17 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   writable even on a view-only board, isn't recorded, and syncs across their devices. The
   library list reads progress and cards due from it on the server (`notebook-summary.ts`).
   Flashcards use a simple Leitner schedule (`lib/flashcards.ts`).
+- **On this device (no account).** "Start a board" on the landing page opens a board kept in
+  this browser: no account, no server, private, and it works offline (`/local`). Boards and books
+  made this way live in IndexedDB (`lib/local/store.ts`): the lists, book files and board images
+  in one database, and each board's drawing and each book's notebook as a Yjs doc saved with
+  y-indexeddb, the same shape as in the cloud, so syncing them later needs no conversion. They
+  are named `mentroo-local…`, so signing out (which clears `mentroo:` copies) leaves them. The
+  app asks the browser to keep this storage. A service worker (`public/sw.js`, production only)
+  keeps the app's code, PDF.js and fonts, and the offline pages; the first visit to `/local`
+  fetches all the built files listed at `/offline-files.json`, so every local page opens offline
+  afterwards. The app is installable. Sharing, calls, recording and use on other devices need an
+  account. Data in one browser isn't visible in another: that's what signing in is for.
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an
