@@ -136,6 +136,12 @@ export async function createBoard(title = 'Untitled board') {
   return board;
 }
 
+/** Put a board as it is (restoring from a backup). */
+export async function saveBoard(board: LocalBoard) {
+  await run('boards', 'readwrite', (s) => s.put(board));
+  changed();
+}
+
 export async function updateBoard(id: string, patch: Partial<Omit<LocalBoard, 'id'>>) {
   const board = await getBoard(id);
   if (!board) return;
@@ -205,6 +211,15 @@ export async function addBook(file: File, info: { pages: number; cover: Blob | n
   void keepStorage();
   changed();
   return book;
+}
+
+/** Put a book and its file as they are (restoring from a backup). */
+export async function saveBook(book: LocalBook, file: Blob) {
+  await run('files', 'readwrite', (s) =>
+    s.put({ key: `book/${book.id}`, blob: file } satisfies StoredFile),
+  );
+  await run('books', 'readwrite', (s) => s.put(book));
+  changed();
 }
 
 export async function updateBook(id: string, patch: Partial<Omit<LocalBook, 'id'>>) {

@@ -44,6 +44,7 @@ import {
 } from '@/lib/local/store';
 import { forgetBook, readPdfFile } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
+import { BackupButtons } from './backup-buttons';
 import { ConfirmDialog, NameDialog } from './dialogs';
 import { useInstall, warmOfflineCache } from './offline';
 
@@ -150,6 +151,7 @@ export function LocalHome() {
       <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
         <Logo href="/" />
         <div className="flex items-center gap-2">
+          <BackupButtons empty={!boards?.length && !books?.length} />
           {install && (
             <Button variant="outline" onClick={install}>
               <Download /> Install app

@@ -104,7 +104,9 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   keeps the app's code, PDF.js and fonts, and the offline pages; the first visit to `/local`
   fetches all the built files listed at `/offline-files.json`, so every local page opens offline
   afterwards. The app is installable. Sharing, calls, recording and use on other devices need an
-  account. Data in one browser isn't visible in another: that's what signing in is for.
+  account. Data in one browser isn't visible in another: Export makes one zip of everything here
+  (books as PDFs, boards as `.excalidraw` files, plus Mentroo's own `.yjs` copies; `lib/zip.ts`,
+  `lib/local/backup.ts`), and Import brings it back, merging with what's already there.
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an
