@@ -25,3 +25,7 @@ supabase/.temp
 
 apps/web/public/fonts
 apps/web/public/pdfjs
+
+# end-to-end test output
+test-results
+playwright-report

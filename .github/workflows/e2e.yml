@@ -1,0 +1,70 @@
+name: End-to-end
+
+# Real browsers against the whole app on a throwaway local stack (Supabase in Docker, Valkey, the
+# three services in dev mode), with fresh accounts each run. Nightly and on demand: it takes a
+# few minutes to bring the stack up. Calls are skipped here (no Cloudflare SFU keys in CI); they
+# run locally and in the manual plan (docs/call-test-plan.md).
+
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Start the local stack
+        run: pnpm stack:up
+
+      - name: Local settings (the throwaway stack's own keys, not secrets)
+        run: |
+          set -euo pipefail
+          eval "$(pnpm exec supabase status -o env | grep -E '^(ANON_KEY|JWT_SECRET|S3_PROTOCOL_ACCESS_KEY_ID|S3_PROTOCOL_ACCESS_KEY_SECRET)=')"
+          cp .env.example .env
+          sed -i "s|^SUPABASE_JWT_SECRET=.*|SUPABASE_JWT_SECRET=$JWT_SECRET|" .env
+          sed -i "s|^S3_ACCESS_KEY_ID=.*|S3_ACCESS_KEY_ID=$S3_PROTOCOL_ACCESS_KEY_ID|" .env
+          sed -i "s|^S3_SECRET_ACCESS_KEY=.*|S3_SECRET_ACCESS_KEY=$S3_PROTOCOL_ACCESS_KEY_SECRET|" .env
+          cp apps/web/.env.example apps/web/.env.local
+          sed -i "s|^NEXT_PUBLIC_SUPABASE_ANON_KEY=.*|NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY|" apps/web/.env.local
+
+      - run: pnpm db:migrate
+
+      - name: Start the app
+        run: |
+          nohup pnpm dev > dev.log 2>&1 &
+          for url in http://localhost:4100/healthz http://localhost:4101/healthz http://localhost:3100/login; do
+            for _ in $(seq 1 120); do curl -fsS -o /dev/null "$url" && break; sleep 2; done
+            curl -fsS -o /dev/null "$url" || { echo "::error::$url did not start"; tail -100 dev.log; exit 1; }
+          done
+
+      - run: pnpm exec playwright install --with-deps chromium
+
+      - run: pnpm e2e
+
+      - run: pnpm e2e:phone
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            test-results
+            dev.log
+          retention-days: 7

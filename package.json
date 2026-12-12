@@ -17,11 +17,14 @@
     "stack:down": "supabase stop && docker compose down",
     "stack:status": "supabase status",
     "db:generate": "pnpm --filter @mentroo/db generate",
-    "db:migrate": "pnpm --filter @mentroo/db migrate"
+    "db:migrate": "pnpm --filter @mentroo/db migrate",
+    "e2e": "playwright test --project=desktop",
+    "e2e:phone": "playwright test --project=phone"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
     "@mentroo/tsconfig": "workspace:*",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^24.19.2",
     "supabase": "^2.122.1",
     "tsup": "^8.5.1",
