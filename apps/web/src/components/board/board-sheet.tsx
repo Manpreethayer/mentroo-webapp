@@ -4,7 +4,7 @@ import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { Me } from '@mentroo/shared';
-import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, X } from 'lucide-react';
+import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, PenLine, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useRef, useState } from 'react';
@@ -31,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { startDeviceBoard } from '@/lib/local/start';
 import { cn } from '@/lib/utils';
 
 interface BoardActionProps {
@@ -103,6 +104,17 @@ function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: Board
       label: 'Help',
       run: () => openDialog('help'),
     },
+    // Joined from someone's link: a board of their own is one click away.
+    ...(me.isGuest && !isOwner
+      ? [
+          {
+            key: 'own-board',
+            icon: <PenLine />,
+            label: 'Start your own board',
+            run: () => void startDeviceBoard(),
+          },
+        ]
+      : []),
     ...(me.isGuest && isOwner
       ? [
           {
@@ -279,8 +291,8 @@ export function BoardSheet({
       </Sheet>
 
       {dialogs}
-      <NewBoardDialog open={creating} onOpenChange={setCreating} />
-      <SearchDialog open={searching} onOpenChange={setSearching} />
+      <NewBoardDialog open={creating} onOpenChange={setCreating} signedIn={!me.isGuest} />
+      <SearchDialog open={searching} onOpenChange={setSearching} signedIn={!me.isGuest} />
     </>
   );
 }

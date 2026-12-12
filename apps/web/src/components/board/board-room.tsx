@@ -20,6 +20,7 @@ import {
   type Presence,
 } from '@mentroo/shared';
 import {
+  BookOpen,
   CloudCheck,
   CloudOff,
   CloudUpload,
@@ -48,6 +49,7 @@ import { applyCanvasBackground } from '@/lib/canvas-background';
 import { EMBED_SITES } from '@/lib/embeds';
 import { env } from '@/lib/env';
 import { libraryAdapter, nameThisTab } from '@/lib/library';
+import { inviteToOwnBoard } from '@/lib/local/start';
 import { keepLocally } from '@/lib/local-boards';
 import { collaboratorsFrom, PresenceSync } from '@/lib/presence';
 import { RoomFollow } from '@/lib/room-follow';
@@ -61,6 +63,7 @@ import { PeoplePanel } from './people-panel';
 import { PresentBar, PresentButton, usePresence } from './present';
 import { SessionControls } from './session-controls';
 import { SessionsPanel } from './sessions-panel';
+import { ShapesTrigger } from './shapes-trigger';
 import { ToolDock } from './tool-dock';
 import { useSessionRecorder } from './use-session-recorder';
 
@@ -93,6 +96,8 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   }, []);
   const tight = narrow || boardNarrow;
   const isOwner = board.role === 'owner';
+  /** Someone who joined from a link, with no account: after the call, invite them to start their own. */
+  const invitedGuest = me.isGuest && !isOwner;
   const canDraw = isOwner || board.everyoneCanDraw;
 
   // One Yjs doc, provider and call per mount. Created and destroyed in the same effect, so
@@ -187,7 +192,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
           toast.message(
             event.everyoneCanDraw
               ? initialBoard.kind === 'reading'
-                ? 'You can mark the book now'
+                ? 'You can mark the PDF now'
                 : 'You can draw on the board now'
               : 'View-only for now',
           );
@@ -505,7 +510,15 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
             controls={controls}
             onBack={() => router.push(me.isGuest ? '/' : '/dashboard/books')}
           />
-          {call && <CallDock call={call} recording={Boolean(session)} presenting={false} compact />}
+          {call && (
+            <CallDock
+              call={call}
+              recording={Boolean(session)}
+              presenting={false}
+              compact
+              onLeave={invitedGuest ? inviteToOwnBoard : undefined}
+            />
+          )}
           {panel && (
             <SessionsPanel
               boardId={board.id}
@@ -569,6 +582,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               dark={dark}
             />
             <DesktopMenu>{menu}</DesktopMenu>
+            <ShapesTrigger />
             <SecondRowControls narrow={tight} home={home} menu={menu}>
               {controls}
             </SecondRowControls>
@@ -582,6 +596,14 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
                 </WelcomeScreen.Center.Logo>
                 <WelcomeScreen.Center.Heading>{boardName}</WelcomeScreen.Center.Heading>
                 <WelcomeScreen.Center.Menu>
+                  {!me.isGuest && (
+                    <WelcomeScreen.Center.MenuItemLink
+                      href="/dashboard/books"
+                      icon={<BookOpen className="size-4" strokeWidth={1.75} />}
+                    >
+                      Your PDFs
+                    </WelcomeScreen.Center.MenuItemLink>
+                  )}
                   <WelcomeScreen.Center.MenuItemHelp />
                 </WelcomeScreen.Center.Menu>
               </WelcomeScreen.Center>
@@ -592,6 +614,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               call={call}
               recording={Boolean(session)}
               presenting={Boolean(presentation.presenting || presentation.presenter)}
+              onLeave={invitedGuest ? inviteToOwnBoard : undefined}
             />
           )}
           <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
