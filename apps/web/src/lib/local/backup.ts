@@ -67,11 +67,11 @@ async function mergeDoc(name: string, update: Uint8Array) {
   doc.destroy();
 }
 
-const README = `This is a Mentroo backup: your boards and books from one browser.
+const README = `This is a Mentroo backup: your boards and PDFs from one browser.
 
   books/       your PDFs, as they were added
   boards/      each board as an .excalidraw file (open it at excalidraw.com, or in Mentroo)
-  notebooks/   your highlights, notes, flashcards, bookmarks and progress on each book
+  notebooks/   your highlights, notes, flashcards, bookmarks and progress on each PDF
   *.yjs        Mentroo's own copies, so Import can merge them back exactly
 
 To restore it: open Mentroo, go to On this device, and choose Import.

@@ -236,6 +236,33 @@ export async function deleteBook(id: string) {
   changed();
 }
 
+/* ---------------------------------------------------------------- moved to an account */
+
+const MOVED = 'mentroo-local:moved';
+
+/**
+ * Where boards and books moved to when they went into an account, so an old link or an open
+ * tab finds them (`/local/board?id=…` leads to the account's board).
+ */
+export function rememberMove(kind: 'board' | 'book', localId: string, accountId: string) {
+  try {
+    const all = JSON.parse(localStorage.getItem(MOVED) ?? '{}') as Record<string, string>;
+    all[`${kind}:${localId}`] = accountId;
+    localStorage.setItem(MOVED, JSON.stringify(all));
+  } catch {
+    // Storage unavailable: old links just say it's not here.
+  }
+}
+
+export function movedTo(kind: 'board' | 'book', localId: string) {
+  try {
+    const all = JSON.parse(localStorage.getItem(MOVED) ?? '{}') as Record<string, string>;
+    return all[`${kind}:${localId}`] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function deleteDatabase(name: string) {
   return new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(name);
