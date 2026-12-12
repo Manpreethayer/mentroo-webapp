@@ -232,4 +232,29 @@ describe.skipIf(!pg)('two collab servers', () => {
     });
     r.provider.destroy();
   });
+
+  it('lets nobody onto a board they aren’t on, and drops a view-only person’s edits', async () => {
+    // Someone who was never added: the server refuses the board, whatever its id.
+    const stranger = connect(randomUUID(), PORTS[0]);
+    let refused = false;
+    stranger.provider.on('authenticationFailed', () => {
+      refused = true;
+    });
+    await until('stranger refused', () => refused);
+    expect(stranger.map.size).toBe(0);
+    stranger.provider.destroy();
+
+    // The board is view-only now (the previous test turned drawing off): Ravi's edits are dropped
+    // by the server, so the host, on the other server, never sees them.
+    const h = connect(host, PORTS[0]);
+    const r = connect(ravi, PORTS[1]);
+    await until('both synced', () => h.provider.isSynced && r.provider.isSynced);
+    h.map.set('host-was-here', 1);
+    await until('host edit arrives', () => r.map.get('host-was-here') === 1);
+    r.map.set('viewer-tried', 1);
+    await new Promise((x) => setTimeout(x, 1500));
+    expect(h.map.has('viewer-tried')).toBe(false);
+    h.provider.destroy();
+    r.provider.destroy();
+  });
 });

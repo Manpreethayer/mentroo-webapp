@@ -114,6 +114,68 @@ describe.skipIf(!pg)('api', async () => {
     await pg?.drop();
   });
 
+  it('keeps everyone out of what isn’t theirs, on every route', async () => {
+    const { owner, guest, guestId, ownerId, id, token } = await boardWithGuest();
+    const outsider = account();
+    const { body: session } = await owner('POST', `/boards/${id}/sessions`);
+    expect(session.id).toBeTruthy();
+    const fileId = randomUUID();
+    const sessionId = session.id as string;
+
+    // Someone who isn't on the board: every board, recording, file and call route answers
+    // "not found", so it doesn't even reveal that the board exists.
+    const notFound: [Parameters<typeof outsider>[0], string, object?][] = [
+      ['GET', `/boards/${id}`],
+      ['PATCH', `/boards/${id}`, { title: 'Mine now' }],
+      ['DELETE', `/boards/${id}`],
+      ['POST', `/boards/${id}/restore`],
+      ['DELETE', `/boards/${id}/forever`],
+      ['POST', `/boards/${id}/save`, { title: 'Mine now' }],
+      ['PATCH', `/boards/${id}/settings`, { everyoneCanDraw: false }],
+      ['POST', `/boards/${id}/invite/reset`],
+      ['POST', `/boards/${id}/people/${guestId}/mute`],
+      ['DELETE', `/boards/${id}/members/${guestId}`],
+      ['GET', `/boards/${id}/sessions`],
+      ['POST', `/boards/${id}/sessions`],
+      ['POST', `/sessions/${sessionId}/end`],
+      ['GET', `/sessions/${sessionId}/replay`],
+      ['GET', `/sessions/${sessionId}/updates`],
+      ['GET', `/boards/${id}/files/${fileId}`],
+      ['POST', `/boards/${id}/media/session`],
+    ];
+    for (const [method, url, body] of notFound) {
+      const res = await outsider(method, url, body);
+      expect({ method, url, status: res.status }).toEqual({ method, url, status: 404 });
+    }
+    // A made-up invite gets nobody in.
+    expect((await outsider('POST', `/boards/${id}/join`, { token: `${token}x` })).status).not.toBe(
+      200,
+    );
+
+    // On the board but not its host: the host's controls are refused.
+    const hostOnly: [Parameters<typeof guest>[0], string, object?][] = [
+      ['PATCH', `/boards/${id}/settings`, { everyoneCanDraw: false }],
+      ['POST', `/boards/${id}/invite/reset`],
+      ['POST', `/boards/${id}/people/${ownerId}/mute`],
+      ['DELETE', `/boards/${id}/members/${ownerId}`],
+      ['POST', `/boards/${id}/sessions`],
+    ];
+    for (const [method, url, body] of hostOnly) {
+      const res = await guest(method, url, body);
+      expect({ method, url, ok: res.status < 300 }).toEqual({ method, url, ok: false });
+    }
+    // The invite isn't shown to anyone but the host.
+    expect((await guest('GET', `/boards/${id}`)).body.inviteUrl).toBeNull();
+
+    // A reset link shuts out its old copies.
+    expect((await owner('POST', `/boards/${id}/invite/reset`)).status).toBe(200);
+    expect((await account()('POST', `/boards/${id}/join`, { token })).status).not.toBe(200);
+
+    // Nothing above changed the board.
+    const { body: after } = await owner('GET', `/boards/${id}`);
+    expect(after).toMatchObject({ title: 'Maths', everyoneCanDraw: true });
+  });
+
   it('shuts a deleted board for everyone, and restores it', async () => {
     const { owner, guest, id, token } = await boardWithGuest();
     const { body: session } = await owner('POST', `/boards/${id}/sessions`);

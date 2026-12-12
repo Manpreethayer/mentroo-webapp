@@ -9,7 +9,11 @@ const ADMIN =
  * A fresh, migrated database for one test file, separate from the one you develop with. Null
  * when Postgres isn't running, so tests that need it can be skipped.
  */
-export async function testDatabase(name: string) {
+export async function testDatabase(
+  name: string,
+  /** Runs on the new database before the migrations (e.g. to set it up like Supabase's). */
+  before?: (sql: postgres.Sql) => Promise<unknown>,
+) {
   const url = new URL(ADMIN);
   // Tests create and drop databases: never anywhere but this machine (or CI's own service).
   if (!['127.0.0.1', 'localhost', 'postgres'].includes(url.hostname))
@@ -26,6 +30,7 @@ export async function testDatabase(name: string) {
   }
   url.pathname = `/${db}`;
   const sql = postgres(url.href, { max: 1, onnotice: () => {} });
+  await before?.(sql);
   const dir = fileURLToPath(new URL('../migrations/', import.meta.url));
   for (const file of (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort())
     await sql.unsafe(await readFile(dir + file, 'utf8'));
