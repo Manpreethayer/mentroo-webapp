@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { countPages, parseRanges } from '@/lib/page-ranges';
-import { pageText } from '@/lib/pdf';
+import { pagesDrawn, pageText } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
 
 export type ContentsTab = 'pages' | 'search' | 'notes' | 'bookmarks' | 'cards';
@@ -65,6 +65,7 @@ function thumbOf(pdf: PDFDocumentProxy, n: number) {
   const made = (async () => {
     await slot();
     try {
+      await pagesDrawn();
       const page = await pdf.getPage(n);
       const v = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: (THUMB_W * 2) / v.width });
@@ -229,7 +230,7 @@ function Pages({
     <>
       <div className="px-3 pb-2">
         <div className="mb-1 text-muted-foreground text-xs">
-          You’ve read {count} of {pages} pages ({percent}%)
+          You’ve read {count} of {pages} {pages === 1 ? 'page' : 'pages'} ({percent}%)
         </div>
         <div className="h-1 overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />

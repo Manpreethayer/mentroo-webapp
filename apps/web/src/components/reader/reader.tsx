@@ -266,7 +266,7 @@ export function RoomReader({
   if (gone)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <h1 className="font-semibold text-xl">This book isn’t here any more</h1>
+        <h1 className="font-semibold text-xl">This PDF isn’t here any more</h1>
         <p className="text-muted-foreground">Its owner deleted it.</p>
       </div>
     );
@@ -422,7 +422,6 @@ function DocumentView(
     };
   }, [documentId, attempt, needsCover, onDevice]);
   const pages = pdf?.numPages ?? meta.pages;
-  const pageNumbers = useMemo(() => Array.from({ length: pages }, (_, i) => i + 1), [pages]);
 
   const [sizes, setSizes] = useState<Record<number, Size>>({});
   const onSize = useCallback(
@@ -509,10 +508,53 @@ function DocumentView(
   const [page, setPage] = useState(() =>
     Math.min(leader?.doc === documentId ? leader.page : lastPage(documentId), meta.pages),
   );
-  const [scrollTop, setScrollTop] = useState(0);
+  // The pages kept drawn: from a bit behind to a few screens ahead in the direction you're
+  // scrolling, plus the ones you just passed (scrolling back finds them drawn). Changes only
+  // when a page joins or leaves, not on every scroll event.
+  const [drawn, setDrawn] = useState<[number, number]>([1, 0]);
+  const lastTop = useRef(0);
   const frac = useRef(0);
   const programmatic = useRef(false);
   const turn = useRef<'next' | 'prev'>('next');
+
+  /** The page at a height in the scrolled list (1-based, clamped). */
+  const pageAt = useCallback(
+    (y: number) => {
+      let lo = 0;
+      let hi = pages - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if ((offsets[mid] ?? 0) <= y) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo + 1;
+    },
+    [offsets, pages],
+  );
+  const updateDrawn = useCallback(() => {
+    const el = scroller.current;
+    if (!el || mode !== 'scroll') return;
+    const top = el.scrollTop;
+    const h = el.clientHeight || 800;
+    const down = top >= lastTop.current;
+    lastTop.current = top;
+    const bottom = top + h;
+    const want: [number, number] = down
+      ? [pageAt(top - h / 2), pageAt(bottom + 3 * h)]
+      : [pageAt(top - 3 * h), pageAt(bottom + h / 2)];
+    const keep: [number, number] = down
+      ? [pageAt(top - 2 * h), pageAt(bottom + 3 * h)]
+      : [pageAt(top - 3 * h), pageAt(bottom + 2 * h)];
+    setDrawn(([a, b]) => {
+      const overlaps = a <= want[1] && b >= want[0];
+      const from = overlaps ? Math.max(keep[0], Math.min(a, want[0])) : want[0];
+      const to = overlaps ? Math.min(keep[1], Math.max(b, want[1])) : want[1];
+      return from === a && to === b ? [a, b] : [from, to];
+    });
+  }, [mode, pageAt]);
+  // The layout changed (zoom, window size, pages measured): recount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a taller window shows more pages
+  useLayoutEffect(() => updateDrawn(), [updateDrawn, view.h]);
 
   const scrollToPage = useCallback(
     (n: number, within = 0) => {
@@ -520,12 +562,12 @@ function DocumentView(
       if (!el) return;
       programmatic.current = true;
       el.scrollTop = (offsets[n - 1] ?? 0) - GAP / 2 + within * sizeOf(n).h * scale;
-      setScrollTop(el.scrollTop);
+      updateDrawn();
       requestAnimationFrame(() => {
         programmatic.current = false;
       });
     },
-    [offsets, sizeOf, scale],
+    [offsets, sizeOf, scale, updateDrawn],
   );
 
   /** Go to a page. `you`: you turned it yourself (which stops following someone else). */
@@ -558,17 +600,9 @@ function DocumentView(
   const onScroll = () => {
     const el = scroller.current;
     if (!el || mode !== 'scroll') return;
-    setScrollTop(el.scrollTop);
-    const probe = el.scrollTop + el.clientHeight * 0.3;
-    let lo = 0;
-    let hi = pages - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if ((offsets[mid] ?? 0) <= probe) lo = mid;
-      else hi = mid - 1;
-    }
-    const n = lo + 1;
-    frac.current = Math.max(0, (el.scrollTop - (offsets[lo] ?? 0)) / (sizeOf(n).h * scale));
+    updateDrawn();
+    const n = pageAt(el.scrollTop + el.clientHeight * 0.3);
+    frac.current = Math.max(0, (el.scrollTop - (offsets[n - 1] ?? 0)) / (sizeOf(n).h * scale));
     if (n !== page) {
       setPage(n);
       if (!programmatic.current && leader && presence?.followingId != null) presence.follow(null);
@@ -936,14 +970,11 @@ function DocumentView(
       </div>
     );
   else if (mode === 'scroll') {
-    const top = scrollTop - view.h;
-    const bottom = scrollTop + view.h * 2;
+    const [from, to] = drawn;
     body = (
       <div className="relative" style={{ height: offsets[pages] }}>
-        {pageNumbers.map((n) => {
+        {Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i).map((n) => {
           const y = offsets[n - 1] ?? 0;
-          const h = sizeOf(n).h * scale;
-          if (y + h < top || y > bottom) return null;
           return (
             <div
               key={n}
@@ -1015,7 +1046,7 @@ function DocumentView(
                 <ArrowLeft />
               </IconButton>
             ) : (
-              <IconButton label="Books on this board" onClick={onLibrary}>
+              <IconButton label="PDFs on this board" onClick={onLibrary}>
                 <LibraryIcon />
               </IconButton>
             )}

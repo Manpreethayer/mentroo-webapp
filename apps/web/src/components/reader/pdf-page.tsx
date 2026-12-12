@@ -5,7 +5,7 @@ import { Copy, NotebookPen } from 'lucide-react';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { pdfjs } from '@/lib/pdf';
+import { drawingPage, pdfjs } from '@/lib/pdf';
 import { cn } from '@/lib/utils';
 import { COLORS } from './colors';
 
@@ -193,6 +193,8 @@ export function PdfPage({
   const canvasBox = useRef<HTMLDivElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
   const [settled, setSettled] = useState(scale);
+  // The zoom the picture was last drawn at: the text layer waits for it (picture first).
+  const [painted, setPainted] = useState<number | null>(null);
 
   // Wait for the zoom to settle before redrawing at the new size.
   useEffect(() => {
@@ -230,6 +232,7 @@ export function PdfPage({
     canvas.height = Math.floor(viewport.height * dpr * fit);
     canvas.className = 'absolute inset-0 size-full';
     const k = dpr * fit;
+    const done = drawingPage();
     let task: RenderTask | null = page.render({
       canvas,
       viewport,
@@ -238,15 +241,21 @@ export function PdfPage({
     task.promise.then(
       () => {
         task = null;
+        done();
         // Empty the old picture now: browsers free a canvas's memory late otherwise.
         for (const old of box.querySelectorAll('canvas')) old.width = 0;
         box.replaceChildren(canvas);
+        setPainted(settled);
       },
       () => {
+        done();
         canvas.width = 0;
       },
     );
-    return () => task?.cancel();
+    return () => {
+      task?.cancel();
+      done();
+    };
   }, [page, visible, settled]);
 
   // Leaving the screen: let go of the picture and PDF.js's data for this page.
@@ -262,11 +271,12 @@ export function PdfPage({
   const [textReady, setTextReady] = useState(0);
   useEffect(() => {
     const box = textBox.current;
-    if (!page || !visible || !box) return;
+    if (!page || !visible || !box || painted !== settled) return;
     let cancelled = false;
     let layer: { cancel(): void } | null = null;
+    const done = drawingPage();
     void pdfjs().then(({ TextLayer }) => {
-      if (cancelled) return;
+      if (cancelled) return done();
       const div = document.createElement('div');
       div.className = 'textLayer';
       const viewport = page.getViewport({ scale: settled });
@@ -278,6 +288,7 @@ export function PdfPage({
       layer = t;
       t.render().then(
         () => {
+          done();
           if (cancelled) return;
           // Lets a selection end past the last line without jumping to the page's start.
           const end = document.createElement('div');
@@ -286,14 +297,15 @@ export function PdfPage({
           box.replaceChildren(div);
           setTextReady((n) => n + 1);
         },
-        () => {},
+        () => done(),
       );
     });
     return () => {
       cancelled = true;
       layer?.cancel();
+      done();
     };
-  }, [page, visible, settled]);
+  }, [page, visible, settled, painted]);
 
   // Search: mark the words where they appear on the page (within a run of text).
   useEffect(() => {

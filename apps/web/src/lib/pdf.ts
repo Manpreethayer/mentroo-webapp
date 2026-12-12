@@ -28,11 +28,66 @@ const OPTIONS = {
 };
 
 /**
- * Reading a big book: fetch only the parts the pages on screen need, in 512 KB pieces, rather
- * than the whole file in the background (PDF.js's default). Where storage doesn't allow range
- * requests, it streams the file instead.
+ * Reading a big PDF: fetch only the parts the pages on screen need, in 256 KB pieces, rather
+ * than the whole file (PDF.js's default). We fetch the pieces ourselves (`rangeSource`): PDF.js
+ * would only ask for pieces if it could read storage's Accept-Ranges header, which storage
+ * doesn't expose to the page without its CORS set up for it, and otherwise downloads the whole
+ * file before you can jump ahead.
  */
-const REMOTE = { disableAutoFetch: true, rangeChunkSize: 512 * 1024 };
+const RANGED = { disableAutoFetch: true, disableStream: true, rangeChunkSize: 256 * 1024 };
+
+/**
+ * Hand PDF.js a file a piece at a time: `read(begin, end)` gets bytes [begin, end). Failed
+ * pieces are retried, so a dropped connection doesn't leave a page blank for good.
+ */
+async function rangeSource(
+  length: number,
+  read: (begin: number, end: number) => Promise<Uint8Array>,
+) {
+  const { PDFDataRangeTransport } = await pdfjs();
+  class Source extends PDFDataRangeTransport {
+    override requestDataRange(begin: number, end: number) {
+      void (async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            this.onDataRange(begin, await read(begin, end));
+            return;
+          } catch (err) {
+            if (attempt >= 4) {
+              console.error('PDF piece failed', begin, end, err);
+              return;
+            }
+            await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+          }
+        }
+      })();
+    }
+  }
+  return new Source(length, null);
+}
+
+/**
+ * Reader pages being drawn. PDF.js has one worker per PDF, so anything else (thumbnails) waits
+ * until none are: the page you're looking at comes first.
+ */
+let drawing = 0;
+let whenIdle: (() => void)[] = [];
+export function drawingPage() {
+  drawing++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    drawing--;
+    if (drawing === 0) {
+      const waiting = whenIdle;
+      whenIdle = [];
+      for (const go of waiting) go();
+    }
+  };
+}
+export const pagesDrawn = () =>
+  drawing === 0 ? Promise.resolve() : new Promise<void>((resolve) => whenIdle.push(resolve));
 
 /** Books kept open at once (a 500 MB book holds a lot of memory); the oldest is closed. */
 const KEEP_OPEN = 2;
@@ -50,8 +105,22 @@ export function loadBook(bookId: string) {
     return doc;
   }
   doc = (async () => {
-    const [{ getDocument }, { url }] = await Promise.all([pdfjs(), api.books.get(bookId)]);
-    return getDocument({ ...OPTIONS, ...REMOTE, url }).promise;
+    const [{ getDocument }, opened] = await Promise.all([pdfjs(), api.books.get(bookId)]);
+    let url = opened.url;
+    const read = async (begin: number, end: number): Promise<Uint8Array> => {
+      const res = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` } });
+      // The link expired (a book left open for half a day): get a fresh one.
+      if (res.status === 403) {
+        url = (await api.books.get(bookId)).url;
+        throw new Error('link expired');
+      }
+      if (!res.ok) throw new Error(`storage answered ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      // A server that ignores ranges sends the whole file: take the piece asked for.
+      return res.status === 206 ? bytes : bytes.subarray(begin, end);
+    };
+    const range = await rangeSource(opened.book.bytes, read);
+    return getDocument({ ...OPTIONS, ...RANGED, range }).promise;
   })();
   // A failed load can be tried again.
   doc.catch(() => open.delete(bookId));
@@ -74,9 +143,14 @@ export function loadLocalBook(bookId: string) {
   }
   doc = (async () => {
     const [{ getDocument }, file] = await Promise.all([pdfjs(), getBookFile(bookId)]);
-    if (!file) throw new Error('This book isn’t on this device any more.');
-    // Read in place from the browser's storage, a piece at a time.
-    return getDocument({ ...OPTIONS, url: URL.createObjectURL(file) }).promise;
+    if (!file) throw new Error('This PDF isn’t on this device any more.');
+    // Read in place from the browser's storage, a piece at a time (not the whole file into
+    // memory: it can be hundreds of MB).
+    const range = await rangeSource(
+      file.size,
+      async (begin, end) => new Uint8Array(await file.slice(begin, end).arrayBuffer()),
+    );
+    return getDocument({ ...OPTIONS, ...RANGED, range }).promise;
   })();
   doc.catch(() => open.delete(key));
   open.set(key, doc);
@@ -159,11 +233,11 @@ export async function addMissingCover(bookId: string, pdf: PDFDocumentProxy) {
   if (cover) await api.books.setCover(bookId, cover).catch(() => {});
 }
 
-/** XHR rather than fetch: fetch can't report upload progress. */
-function put(
+/** Send a file to a signed upload URL. XHR rather than fetch: fetch can't report upload progress. */
+export function put(
   url: string,
   headers: Record<string, string>,
-  file: File,
+  file: Blob,
   onProgress: (fraction: number) => void,
 ) {
   return new Promise<void>((resolve, reject) => {
