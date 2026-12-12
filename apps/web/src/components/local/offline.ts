@@ -36,7 +36,16 @@ export function useInstall() {
   };
 }
 
-const OFFLINE_PAGES = ['/local', '/local/board', '/local/book'];
+const OFFLINE_PAGES = [
+  '/dashboard',
+  '/dashboard/books',
+  '/dashboard/replays',
+  '/dashboard/shared',
+  '/dashboard/deleted',
+  '/local',
+  '/local/board',
+  '/local/book',
+];
 
 /**
  * A page and the code it starts with (its scripts and styles), so it opens offline even if

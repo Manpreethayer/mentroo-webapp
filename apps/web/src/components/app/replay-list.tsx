@@ -9,7 +9,9 @@ import { LoadMore } from '@/components/load-more';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { usePages } from '@/lib/use-pages';
+import { useAccount } from './app-shell';
 import { when } from './board-list';
+import { SignInPrompt } from './sign-in-prompt';
 
 const duration = (ms: number | null) => {
   if (ms === null) return '—';
@@ -21,12 +23,22 @@ const duration = (ms: number | null) => {
 
 /** Every recorded session on your boards and the ones shared with you, newest first. */
 export function ReplayList() {
+  const me = useAccount();
   const fetchPage = useCallback((cursor?: string) => api.replays(cursor), []);
-  const list = usePages<SessionListItem>(fetchPage);
+  const list = usePages<SessionListItem>(me ? fetchPage : null);
   useEffect(() => {
-    if (list.error) toast.error(list.error);
+    if (list.error && navigator.onLine) toast.error(list.error);
   }, [list.error]);
-  const items = list.items;
+  const items = list.error ? [] : list.items;
+
+  if (!me)
+    return (
+      <SignInPrompt
+        title="Recordings"
+        icon={<PlayCircle />}
+        message="Record a board with its call to watch it later, here. Recording needs an account: sign in, then press Record on a board."
+      />
+    );
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-8 sm:py-10">

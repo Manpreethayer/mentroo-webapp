@@ -5,9 +5,9 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Mentroo',
     short_name: 'Mentroo',
-    description: 'Boards and books: private on your device, shared when you want.',
+    description: 'Boards and PDFs: private on your device, shared when you want.',
     // Opens to what's on this device: works offline, and signed-in people go on from there.
-    start_url: '/local',
+    start_url: '/dashboard',
     display: 'standalone',
     background_color: '#fcfbf8',
     theme_color: '#fcfbf8',

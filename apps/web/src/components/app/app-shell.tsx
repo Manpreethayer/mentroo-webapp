@@ -5,6 +5,7 @@ import { PanelLeft } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
+import { warmOfflineCache } from '@/components/local/offline';
 import { LogoMark, Wordmark } from '@/components/logo';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -16,11 +17,13 @@ import { SidebarContent } from './sidebar';
 
 const MeContext = createContext<Me | null>(null);
 
-/** The signed-in account, inside the app shell. */
+/**
+ * The signed-in account inside the app shell, or null: signed out (or a guest), the app works
+ * with what's on this device, and what needs the cloud asks you to sign in.
+ */
 export function useAccount() {
   const me = useContext(MeContext);
-  if (!me) throw new Error('useAccount outside AppShell');
-  return me;
+  return me && !me.isGuest ? me : null;
 }
 
 const ShellActions = createContext<{ newBoard: () => void }>({ newBoard: () => {} });
@@ -42,11 +45,11 @@ export function useSearchShortcut(open: () => void) {
 }
 
 /**
- * The signed-in app around the dashboard pages: the sidebar on the left (a sheet on phones),
- * the page on the right.
+ * The app around its pages, signed in or not: the sidebar on the left (a sheet on phones), the
+ * page on the right. Works offline (the service worker keeps it).
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { me, loading } = useMe({ requireAccount: true });
+  const { me, loading } = useMe();
   const pathname = usePathname();
   const [sheet, setSheet] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -57,7 +60,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on navigation
   useEffect(() => setSheet(false), [pathname]);
 
-  if (loading || !me)
+  // Fetch what the device's boards and PDFs need, so they open offline from now on.
+  useEffect(() => warmOfflineCache(), []);
+
+  if (loading)
     return (
       <div className="flex h-full items-center justify-center">
         <Spinner className="size-6" />
@@ -102,8 +108,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {sidebar}
           </SheetContent>
         </Sheet>
-        <NewBoardDialog open={creating} onOpenChange={setCreating} />
-        <SearchDialog open={searching} onOpenChange={setSearching} />
+        <NewBoardDialog
+          open={creating}
+          onOpenChange={setCreating}
+          signedIn={Boolean(me && !me.isGuest)}
+        />
+        <SearchDialog
+          open={searching}
+          onOpenChange={setSearching}
+          signedIn={Boolean(me && !me.isGuest)}
+        />
       </ShellActions.Provider>
     </MeContext.Provider>
   );

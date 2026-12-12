@@ -14,12 +14,16 @@ import {
   RotateCcw,
   Trash2,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { PlaceIcon } from '@/components/books/book-cover';
 import { LoadMore } from '@/components/load-more';
+import { useBlobUrls } from '@/components/local/blob-urls';
+import { DeviceNotice } from '@/components/local/device-notice';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,10 +53,13 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
+import { type LocalBoard, listBoards, onLocalChange } from '@/lib/local/store';
 import { usePages } from '@/lib/use-pages';
 import { cn } from '@/lib/utils';
 import { useAccount, useNewBoard } from './app-shell';
+import { DeviceBoardRow, DeviceBoardTile } from './device-boards';
 import { boardsChanged, useBoardsChanged } from './sidebar';
+import { SignInPrompt } from './sign-in-prompt';
 
 const COPY: Record<
   BoardScope,
@@ -97,9 +104,25 @@ const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDat
 type View = 'list' | 'grid';
 const VIEW_KEY = 'mentroo:boards-view';
 
-/** One of the dashboard's board lists, as cards (default) or rows, a page at a time. */
+const SIGN_IN: Record<Exclude<BoardScope, 'owned'>, { icon: React.ReactNode; message: string }> = {
+  shared: {
+    icon: <Users />,
+    message: 'Boards people invite you to show up here. Sign in to open invites and draw together.',
+  },
+  deleted: {
+    icon: <Trash2 />,
+    message:
+      'Boards deleted from your account wait here, so you can bring them back. Boards on this device are erased right away.',
+  },
+};
+
+/**
+ * One of the dashboard's board lists, as cards (default) or rows, a page at a time. Your boards
+ * are the account's and this device's together (signed out, just this device's).
+ */
 export function BoardList({ scope }: { scope: BoardScope }) {
   const newBoard = useNewBoard();
+  const me = useAccount();
   const [view, setView] = useState<View>('grid');
   useEffect(() => {
     if (localStorage.getItem(VIEW_KEY) === 'list') setView('list');
@@ -110,23 +133,56 @@ export function BoardList({ scope }: { scope: BoardScope }) {
   };
 
   const fetchPage = useCallback((cursor?: string) => api.boards({ scope, cursor }), [scope]);
-  const list = usePages<BoardSummary>(fetchPage);
+  const list = usePages<BoardSummary>(me ? fetchPage : null);
   const { reload, setItems } = list;
   useBoardsChanged(useCallback(() => void reload(), [reload]));
 
+  // Offline, the account's boards can't load: show this device's, and say so.
+  const offline = Boolean(list.error) && typeof navigator !== 'undefined' && !navigator.onLine;
   useEffect(() => {
-    if (list.error) toast.error(list.error);
+    if (list.error && navigator.onLine) toast.error(list.error);
   }, [list.error]);
+
+  const [device, setDevice] = useState<LocalBoard[]>([]);
+  useEffect(() => {
+    if (scope !== 'owned') return;
+    const load = () => void listBoards().then(setDevice, () => setDevice([]));
+    load();
+    return onLocalChange(load);
+  }, [scope]);
+  const previews = useBlobUrls(device, 'preview');
 
   const drop = (id: string) => setItems((all) => all?.filter((b) => b.id !== id) ?? null);
   const replace = (next: BoardSummary) =>
     setItems((all) => all?.map((b) => (b.id === next.id ? next : b)) ?? null);
 
   const copy = COPY[scope];
-  const boards = list.items;
+  const cloud = !me || list.error ? [] : list.items;
+  const boards: Entry[] | null =
+    cloud === null
+      ? null
+      : [
+          ...cloud.map(
+            (b): Entry => ({
+              place: 'cloud',
+              at: Date.parse(b.lastSessionAt ?? b.savedAt),
+              board: b,
+            }),
+          ),
+          ...device.map((b): Entry => ({ place: 'device', at: b.updatedAt, board: b })),
+        ].sort((a, b) => b.at - a.at);
+
+  if (scope !== 'owned' && !me) return <SignInPrompt title={copy.title} {...SIGN_IN[scope]} />;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-8 sm:py-10">
+      {scope === 'owned' && me && <DeviceNotice />}
+      {offline && (
+        <p className="mb-6 flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
+          <WifiOff className="size-4 shrink-0" aria-hidden /> You’re offline. Showing the boards on
+          this device.
+        </p>
+      )}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-heading font-medium text-3xl tracking-tight">{copy.title}</h1>
@@ -181,7 +237,11 @@ export function BoardList({ scope }: { scope: BoardScope }) {
       ) : boards.length === 0 ? (
         <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
           <h2 className="font-medium">{copy.empty}</h2>
-          <p className="mt-1 max-w-md text-muted-foreground text-sm">{copy.emptyBlurb}</p>
+          <p className="mt-1 max-w-md text-muted-foreground text-sm">
+            {scope === 'owned' && !me
+              ? 'Draw, plan or teach. It’s kept on this device, private and offline. Sign in when you want to share it.'
+              : copy.emptyBlurb}
+          </p>
           {scope === 'owned' && (
             <Button className="mt-5" onClick={newBoard}>
               <Plus /> New board
@@ -198,28 +258,40 @@ export function BoardList({ scope }: { scope: BoardScope }) {
             <span />
           </div>
           <ul>
-            {boards.map((b) => (
-              <BoardRow
-                key={b.id}
-                board={b}
-                scope={scope}
-                onGone={() => drop(b.id)}
-                onChanged={replace}
-              />
-            ))}
+            {boards.map((e) =>
+              e.place === 'device' ? (
+                <DeviceBoardRow key={e.board.id} board={e.board} />
+              ) : (
+                <BoardRow
+                  key={e.board.id}
+                  board={e.board}
+                  scope={scope}
+                  onGone={() => drop(e.board.id)}
+                  onChanged={replace}
+                />
+              ),
+            )}
           </ul>
         </div>
       ) : (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))] gap-x-5 gap-y-7">
-          {boards.map((b) => (
-            <BoardTile
-              key={b.id}
-              board={b}
-              scope={scope}
-              onGone={() => drop(b.id)}
-              onChanged={replace}
-            />
-          ))}
+          {boards.map((e) =>
+            e.place === 'device' ? (
+              <DeviceBoardTile
+                key={e.board.id}
+                board={e.board}
+                previewUrl={previews.get(e.board.id)}
+              />
+            ) : (
+              <BoardTile
+                key={e.board.id}
+                board={e.board}
+                scope={scope}
+                onGone={() => drop(e.board.id)}
+                onChanged={replace}
+              />
+            ),
+          )}
         </ul>
       )}
       <LoadMore
@@ -231,6 +303,10 @@ export function BoardList({ scope }: { scope: BoardScope }) {
     </div>
   );
 }
+
+type Entry =
+  | { place: 'cloud'; at: number; board: BoardSummary }
+  | { place: 'device'; at: number; board: LocalBoard };
 
 interface ItemProps {
   board: BoardSummary;
@@ -339,13 +415,20 @@ function BoardTile(props: ItemProps) {
       )}
       <div className="mt-2.5 flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          {open ? (
-            <Link href={`/b/${board.id}`} className="block truncate font-medium text-sm">
-              {board.title}
-            </Link>
-          ) : (
-            <span className="block truncate font-medium text-sm">{board.title}</span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {open ? (
+              <Link
+                href={`/b/${board.id}`}
+                className="min-w-0 flex-1 truncate font-medium text-sm"
+                title={board.title}
+              >
+                {board.title}
+              </Link>
+            ) : (
+              <span className="min-w-0 flex-1 truncate font-medium text-sm">{board.title}</span>
+            )}
+            {scope === 'owned' && <PlaceIcon place="cloud" />}
+          </div>
           <span className="flex items-center gap-2 truncate text-muted-foreground text-xs">
             <span className="flex shrink-0 items-center gap-1">
               <Users className="size-3" /> {board.memberCount}
@@ -470,7 +553,7 @@ function useBoardActions({ board, scope, onGone, onChanged }: ItemProps) {
           message="You won’t see it or its recordings any more. To come back, ask for a new invite link."
           action="Leave"
           onConfirm={() =>
-            letGo(() => api.removeMember(board.id, me.id), `You left “${board.title}”`)
+            me && letGo(() => api.removeMember(board.id, me.id), `You left “${board.title}”`)
           }
         />
       ),

@@ -28,7 +28,7 @@ export default function LocalBoardPage() {
   useEffect(() => {
     const found = new URLSearchParams(location.search).get('id');
     if (found) setId(found);
-    else location.replace('/local');
+    else location.replace('/dashboard');
   }, []);
   return id ? <LocalBoard id={id} /> : <Loading />;
 }

@@ -1,14 +1,23 @@
 /*
  * Mentroo's service worker: Mentroo opens without a connection. It keeps the app's code, PDF.js
- * and fonts as they're fetched, and the pages that work offline (your boards and books on this
- * device). Everything else (the API, sign-in, calls) needs the network and isn't touched.
+ * and fonts as they're fetched, and the app's pages (signed out or offline they show your boards
+ * and PDFs on this device). Everything else (the API, sign-in, calls) needs the network and isn't touched.
  * Bump VERSION when the caching rules change.
  */
-const VERSION = 'v2';
+const VERSION = 'v4';
 const STATIC = `mentroo-static-${VERSION}`;
 const PAGES = `mentroo-pages-${VERSION}`;
 /** Pages that work offline. Kept by path (their `?id=` is read in the page). */
-const OFFLINE_PAGES = ['/local', '/local/board', '/local/book'];
+const OFFLINE_PAGES = [
+  '/dashboard',
+  '/dashboard/books',
+  '/dashboard/replays',
+  '/dashboard/shared',
+  '/dashboard/deleted',
+  '/local',
+  '/local/board',
+  '/local/book',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -48,6 +57,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // Range requests (a book read in pieces) aren't cached.
   if (req.headers.has('range')) return;
+  // The app's own page data for links within it (Next's RSC requests): not a page. Offline they
+  // fail, and the app then loads the page in full, which is kept.
+  if (req.headers.has('rsc') || url.searchParams.has('_rsc')) return;
 
   if (immutable(url)) {
     event.respondWith(
@@ -93,7 +105,7 @@ self.addEventListener('fetch', (event) => {
           const c = await caches.open(PAGES);
           return (
             (await c.match(url.pathname)) ??
-            (await c.match('/local')) ??
+            (await c.match('/dashboard')) ??
             new Response('You’re offline.', {
               status: 503,
               headers: { 'content-type': 'text/plain' },
