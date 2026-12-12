@@ -1,0 +1,30 @@
+name: Release to production
+
+# Promotes a commit that is already running in QA, using the same deploy job as dev and qa.
+# Running this workflow by hand is the production approval (only people with write access can).
+# On GitHub Enterprise, Terraform can also put required reviewers on the `prod` environment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to release (must already be deployed to QA)
+        required: true
+        type: string
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+  packages: read
+
+jobs:
+  prod:
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: prod
+      sha: ${{ inputs.sha }}
+    secrets: inherit

@@ -1,0 +1,86 @@
+name: Deploy
+
+# Every merge to main: verify → build images once (GHCR) → dev (auto) → qa (auto, after dev is
+# healthy). Production is released from QA by running the "Release to production" workflow.
+# All three environments run the same AWS architecture and the same deploy job.
+#
+# Repository variable DEPLOY_ENVIRONMENTS (JSON list) says which environments exist yet:
+# '["dev"]' once mentroo-infra has applied dev, then '["dev","qa"]'. Unset = build images only.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # deploy jobs assume each environment's AWS role via GitHub OIDC
+  packages: read # only the image job publishes (it requests write itself)
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Image (${{ matrix.app }})
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        app: [api, collab]
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mentroo-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/node-service.Dockerfile
+          build-args: |
+            APP=${{ matrix.app }}
+            GIT_SHA=${{ github.sha }}
+          push: true
+          # Immutable SHA tag is what gets deployed; `main` is a moving convenience tag.
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ github.sha }}
+            ${{ steps.image.outputs.name }}:main
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          provenance: true
+          sbom: true
+
+  dev:
+    needs: images
+    if: contains(fromJSON(vars.DEPLOY_ENVIRONMENTS || '[]'), 'dev')
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: dev
+      sha: ${{ github.sha }}
+    secrets: inherit
+
+  qa:
+    needs: dev
+    if: contains(fromJSON(vars.DEPLOY_ENVIRONMENTS || '[]'), 'qa')
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: qa
+      sha: ${{ github.sha }}
+    secrets: inherit

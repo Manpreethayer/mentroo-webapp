@@ -94,19 +94,27 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   writable even on a view-only board, isn't recorded, and syncs across their devices. The
   library list reads progress and cards due from it on the server (`notebook-summary.ts`).
   Flashcards use a simple Leitner schedule (`lib/flashcards.ts`).
-- **On this device (no account).** "Start a board" on the landing page opens a board kept in
-  this browser: no account, no server, private, and it works offline (`/local`). Boards and books
-  made this way live in IndexedDB (`lib/local/store.ts`): the lists, book files and board images
-  in one database, and each board's drawing and each book's notebook as a Yjs doc saved with
-  y-indexeddb, the same shape as in the cloud, so syncing them later needs no conversion. They
-  are named `mentroo-local…`, so signing out (which clears `mentroo:` copies) leaves them. The
-  app asks the browser to keep this storage. A service worker (`public/sw.js`, production only)
-  keeps the app's code, PDF.js and fonts, and the offline pages; the first visit to `/local`
-  fetches all the built files listed at `/offline-files.json`, so every local page opens offline
-  afterwards. The app is installable. Sharing, calls, recording and use on other devices need an
-  account. Data in one browser isn't visible in another: Export makes one zip of everything here
-  (books as PDFs, boards as `.excalidraw` files, plus Mentroo's own `.yjs` copies; `lib/zip.ts`,
-  `lib/local/backup.ts`), and Import brings it back, merging with what's already there.
+- **On this device (no account).** The app is the same signed in or not: one sidebar, Boards
+  and Library. Signed out, they hold what's kept in this browser: no account, no server,
+  private, and it works offline. Signed in, they show the account's and this device's together
+  (a cloud or drive icon on each), and New board asks which. Recordings, Shared with me and
+  Deleted ask you to sign in (`components/app/sign-in-prompt.tsx`). Boards and PDFs on the device
+  live in IndexedDB (`lib/local/store.ts`): the lists, PDF files and board images in one
+  database, and each board's drawing and each PDF's notebook as a Yjs doc saved with
+  y-indexeddb, the same shape as in the cloud, so syncing them needs no conversion. They are
+  named `mentroo-local…`, so signing out (which clears `mentroo:` copies) leaves them. The app
+  asks the browser to keep this storage, and remembers who was signed in so it opens offline. A
+  service worker (`public/sw.js`, production only) keeps the app's code, PDF.js and fonts, and
+  the app's pages; the first visit fetches all the built files listed at `/offline-files.json`,
+  so every page opens offline afterwards (in-app links offline fall back to a full page load).
+  The app is installable. Data in one browser isn't visible in another: "Back up this device" in
+  the sidebar's menu makes one zip of everything here (PDFs, boards as `.excalidraw` files, plus
+  Mentroo's own `.yjs` copies; `lib/zip.ts`, `lib/local/backup.ts`), and "Restore a backup"
+  brings it back, merging with what's already there. Signed in, they move into the account
+  (`lib/local/move.ts`: "Move all" on Boards, an item's menu, or Share): each goes through the
+  usual API, storage and collab paths, notebooks are re-pointed at the new PDF's id, and the copy
+  here is removed only after the server has all of it. Old `/local/…` links lead to the
+  account's copy; `/local` itself leads to Boards.
 - **Guests.** "Start a session" works without an account (Supabase anonymous sign-in). A guest's
   board expires after 7 days and a guest session ends after 60 minutes. Signing in links an email
   to the _same_ user, so the board and its replays carry over. Watching replays needs an
@@ -161,6 +169,17 @@ pnpm test
 They use the local stack: each file makes its own database and drops it. One runs two real collab
 servers side by side. Without Postgres running, the tests that need it are skipped.
 
+### Load test
+
+```bash
+BOARDS=50 PEOPLE=4 SECONDS=45 pnpm --filter @mentroo/collab load
+```
+
+Many boards with several people drawing non-stop, against real collab servers it starts itself on a
+throwaway database. It reports stroke delivery times, collab CPU and memory, and database writes.
+`SERVERS=2` shares boards through Redis; `RECORD=1` records every board. Results and limits:
+[docs/engineering-audit.md](docs/engineering-audit.md).
+
 ### Calls need Cloudflare keys
 
 Without them, boards, sessions and replays all work, but "Join call" says calls aren't set up.
@@ -176,29 +195,40 @@ CLOUDFLARE_TURN_API_TOKEN=…
 
 ## Deploying (same shape as Grinzu)
 
-- **api, collab:** ECS Fargate behind the ALB (`api.<domain>`, `collab.<domain>`; 1-hour idle
-  timeout for WebSockets; health checks on `/readyz` and `/healthz`). Build with
-  `docker build -f docker/node-service.Dockerfile --build-arg APP=api .` (or `APP=collab`).
-  For more than one collab task, set `COLLAB_REDIS_SYNC=true`.
-- **web:** any Next.js host (Vercel like Grinzu, or Amplify). Set `NEXT_PUBLIC_*` including
-  `NEXT_PUBLIC_STORAGE_ORIGIN` (the S3 bucket origin, for the security policy) and a real
-  `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
-- **Supabase:** email OTP with the template in `supabase/templates/otp.html`, anonymous sign-ins
-  on (raise their hourly limit per address from 30: a school or office shares one), Turnstile on, `mailer_autoconfirm = false` (otherwise guests can attach any email without
-  a code).
-- **S3:** three private buckets, `board-files` (board images and book covers), `recordings` and
-  `documents` (books). Set `S3_*` without an endpoint. Browsers upload books to `documents`
-  directly and read them with range requests,
-  so it needs CORS for the web origin: `PUT`, `GET` and `HEAD`, allowed headers `content-type`,
-  `cache-control` and `range`, exposed headers `content-length`, `content-range` and `accept-ranges`.
-- **Cloudflare DNS:** point `api` and `collab` at the ALB as DNS-only (grey cloud).
-- **Secrets:** a long random `INVITE_SECRET` (changing it invalidates shared links).
+Hosted environments (dev, qa, prod) are created by Terraform in the separate **`mentroo-infra`**
+repository; its `docs/setup.md` is the step-by-step runbook, from accounts and keys to the first
+deploy. This repository's workflows then deploy onto them:
+
+| Workflow         | When                    | What                                                                                                                                                     |
+| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`         | Every pull request      | Lint, typecheck, tests (real Postgres and Redis), build, migrations up to date, Docker builds                                                            |
+| `deploy.yml`     | Every merge to `main`   | CI, then the `api` and `collab` images built once (GHCR), then dev, then qa                                                                              |
+| `deploy-env.yml` | Called by the two above | Copies the images into the environment's ECR, runs migrations, rolls out ECS, deploys the web app to Vercel, checks every service reports the new commit |
+| `release.yml`    | By hand                 | Releases a commit already running in QA to production                                                                                                    |
+
+The repository variable `DEPLOY_ENVIRONMENTS` (`["dev"]`, then `["dev","qa"]`) says which
+environments exist; unset, merges only build images. Everything else the deploy needs (AWS role,
+ECR, ECS, Vercel ids, the migration URL) Terraform writes onto each GitHub Environment.
+
+What runs where:
+
+- **api, collab:** ECS Fargate behind an HTTPS load balancer, at `api.<domain>` and
+  `collab.<domain>` (1-hour idle timeout for board sockets; health checks on `/readyz`, which
+  also reports the running commit). Images: `docker/node-service.Dockerfile` with `APP=api` or
+  `APP=collab`. Collab tasks share open boards through Redis (`COLLAB_REDIS_SYNC=true`).
+- **web:** Vercel, with the `NEXT_PUBLIC_*` settings set by Terraform (including
+  `NEXT_PUBLIC_STORAGE_ORIGIN`, the buckets' origins, for the security policy).
+- **Supabase:** email codes with `supabase/templates/otp.html` (Terraform installs the same file),
+  guest sign-ins on (300 per hour per address: a school or office shares one), Turnstile, and
+  `mailer_autoconfirm = false` (otherwise guests could attach any email without a code).
+- **S3:** three private buckets (`board-files`, `recordings`, `documents`) with CORS for the web
+  origin. The API signs URLs with the tasks' IAM role, so there are no S3 keys.
+- **Secrets:** in AWS Secrets Manager. `INVITE_SECRET` is generated once by Terraform and kept
+  (changing it invalidates shared links).
 
 ## Not done yet
 
-- Terraform for Mentroo's environments (copy `sidequest-infra`'s modules and add the collab
-  service and S3 buckets).
 - Calls are tested locally only (two browser tabs with generated audio and video, through the real
   Cloudflare SFU and TURN): not yet with real cameras, phones or networks behind strict NATs.
-- Sign-in emails need a real email provider; privacy policy and terms; error monitoring.
+- Error monitoring; the privacy policy and terms are drafts awaiting review.
 - The free plan's board limit (`LIMITS.freeBoards`) isn't enforced.
