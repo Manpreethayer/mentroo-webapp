@@ -1,3 +1,4 @@
+import { withSentryConfig } from '@sentry/nextjs/config';
 import type { NextConfig } from 'next';
 import { EMBED_FRAME_SRC } from './src/lib/embeds';
 
@@ -9,7 +10,7 @@ const origin = (url: string | undefined, fallback: string) => {
 const api = origin(process.env.NEXT_PUBLIC_API_URL, 'http://localhost:4100');
 const collab = origin(process.env.NEXT_PUBLIC_COLLAB_URL, 'ws://localhost:4101');
 const supabase = origin(process.env.NEXT_PUBLIC_SUPABASE_URL, 'http://127.0.0.1:55321');
-/** Where signed file and recording URLs point: S3 when hosted, Supabase Storage locally. */
+/** Where signed file and recording URLs point: the S3 buckets when hosted (space-separated origins), Supabase Storage locally. */
 const storage = process.env.NEXT_PUBLIC_STORAGE_ORIGIN ?? supabase;
 const turnstile = 'https://challenges.cloudflare.com';
 
@@ -57,4 +58,17 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * Sentry: readable stack traces for the browser code. With SENTRY_AUTH_TOKEN (CI only), the build
+ * uploads its source maps to Sentry; either way it deletes them afterwards, so they're never
+ * served to the public.
+ */
+export default withSentryConfig(nextConfig, {
+  org: process.env.SENTRY_ORG,
+  project: process.env.SENTRY_PROJECT,
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+  release: { name: process.env.NEXT_PUBLIC_RELEASE },
+  sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN, delete: true },
+  silent: !process.env.CI,
+  telemetry: false,
+});

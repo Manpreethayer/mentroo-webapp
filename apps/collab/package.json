@@ -8,7 +8,9 @@
     "build": "tsup",
     "start": "node --enable-source-maps dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "load": "node --import tsx --conditions=@mentroo/source load/boards.ts",
+    "load:hosted": "node --import tsx --conditions=@mentroo/source load/hosted.ts"
   },
   "dependencies": {
     "@hocuspocus/extension-redis": "^3.0.0",
@@ -16,6 +18,7 @@
     "@mentroo/auth": "workspace:*",
     "@mentroo/db": "workspace:*",
     "@mentroo/shared": "workspace:*",
+    "@sentry/node": "^11.27.0",
     "ioredis": "^5.11.1",
     "lib0": "^0.2.120",
     "yjs": "^13.6.27",

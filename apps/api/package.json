@@ -19,6 +19,7 @@
     "@mentroo/auth": "workspace:*",
     "@mentroo/db": "workspace:*",
     "@mentroo/shared": "workspace:*",
+    "@sentry/node": "^11.27.0",
     "close-with-grace": "^2.5.0",
     "fastify": "^5.12.8",
     "fastify-type-provider-zod": "^6.1.0",

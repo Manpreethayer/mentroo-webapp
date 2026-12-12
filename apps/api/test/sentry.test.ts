@@ -1,0 +1,56 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, describe, expect, it } from 'vitest';
+
+/**
+ * Error reports reach Sentry, with where and what went wrong, and without secrets: a fake Sentry
+ * endpoint receives what the real SDK sends.
+ */
+const received: string[] = [];
+const ingest = createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    received.push(Buffer.concat(chunks).toString('utf8'));
+    res.writeHead(200).end('{}');
+  });
+});
+await new Promise<void>((r) => ingest.listen(0, '127.0.0.1', r));
+const { port } = ingest.address() as AddressInfo;
+process.env.SENTRY_DSN = `http://publickey@127.0.0.1:${port}/1`;
+process.env.APP_ENV = 'test';
+process.env.SERVICE_VERSION = 'abc123';
+const Sentry = await import('@sentry/node');
+const { reporting } = await import('../src/sentry');
+
+describe('error reports', () => {
+  afterAll(() => new Promise<void>((r) => ingest.close(() => r())));
+
+  it('carry the error, service and release, never tokens, emails or bodies', async () => {
+    expect(reporting).toBe(true);
+    Sentry.withScope((scope) => {
+      scope.setUser({ id: 'user-1', email: 'someone@example.com' });
+      scope.setContext('request', {});
+      Sentry.captureEvent({
+        message: 'board save failed',
+        level: 'error',
+        request: {
+          url: 'https://mentroo.com/b/123#i=invite-token-secret',
+          headers: { authorization: 'Bearer secret-token' },
+          cookies: { sb: 'session-cookie' },
+          data: '{"note":"private note"}',
+        },
+      });
+    });
+    await Sentry.flush(5000);
+    const sent = received.join('\n');
+    expect(sent).toContain('board save failed');
+    expect(sent).toContain('"service":"api"');
+    expect(sent).toContain('abc123');
+    expect(sent).toContain('https://mentroo.com/b/123');
+    expect(sent).toContain('user-1');
+    expect(sent).not.toMatch(
+      /invite-token-secret|secret-token|session-cookie|private note|someone@example\.com/,
+    );
+  });
+});

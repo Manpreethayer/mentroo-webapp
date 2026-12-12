@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LIMITS } from './constants';
 
 export { DOC, LIMITS, NOTEBOOK, notebookName } from './constants';
+export { IGNORED_ERRORS, MINIMAL_DATA_COLLECTION, scrubReport, withoutSecrets } from './scrub';
 
 /* ---------------------------------------------------------------- shared shapes */
 

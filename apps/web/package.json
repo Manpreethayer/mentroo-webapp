@@ -17,6 +17,7 @@
     "@hocuspocus/provider": "^3.4.4",
     "@marsidev/react-turnstile": "^1.6.3",
     "@mentroo/shared": "workspace:*",
+    "@sentry/nextjs": "^11.27.0",
     "@supabase/supabase-js": "^2.118.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

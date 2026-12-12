@@ -1,5 +1,8 @@
+// Error reports start before anything else runs.
+import './sentry';
 import { createTokenVerifier } from '@mentroo/auth';
 import { createDb, sql } from '@mentroo/db';
+import * as Sentry from '@sentry/node';
 import closeWithGrace from 'close-with-grace';
 import { Redis } from 'ioredis';
 import { buildApp } from './app';
@@ -59,7 +62,10 @@ const sweeper = setInterval(() => {
     .then((done) => {
       if (done && Object.values(done).some(Boolean)) app.log.info(done, 'cleaned up');
     })
-    .catch((err) => app.log.error({ err }, 'cleanup failed'));
+    .catch((err) => {
+      app.log.error({ err }, 'cleanup failed');
+      Sentry.captureException(err, { tags: { job: 'cleanup' } });
+    });
 }, 60_000);
 
 closeWithGrace({ delay: 10_000 }, async ({ err }) => {

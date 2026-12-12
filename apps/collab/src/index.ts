@@ -1,3 +1,5 @@
+// Error reports start before anything else runs.
+import './sentry';
 import { Redis as RedisExtension } from '@hocuspocus/extension-redis';
 import { type Document, type Extension, OutgoingMessage, Server } from '@hocuspocus/server';
 import { type AuthUser, createTokenVerifier } from '@mentroo/auth';
@@ -25,6 +27,7 @@ import {
   SESSION_CHANNEL,
   type SessionSignal,
 } from '@mentroo/shared';
+import * as Sentry from '@sentry/node';
 import { Redis } from 'ioredis';
 import * as Y from 'yjs';
 import { z } from 'zod';
@@ -73,6 +76,7 @@ const sessionLog = new SessionLog(
   (rows) => db.insert(sessionUpdates).values(rows),
   (sessionId, err) => {
     log('session changes dropped', { sessionId, err: String(err) });
+    Sentry.captureException(err, { tags: { what: 'recording write' }, extra: { sessionId } });
     for (const [boardId, rec] of recording)
       if (rec.sessionId === sessionId) logWholeBoard(boardId, sessionId);
   },
@@ -121,7 +125,10 @@ async function markLive() {
   await p.exec();
 }
 const heartbeat = setInterval(() => {
-  markLive().catch((err) => log('live mark failed', { err: String(err) }));
+  markLive().catch((err) => {
+    log('live mark failed', { err: String(err) });
+    Sentry.captureException(err, { tags: { what: 'live mark' } });
+  });
 }, 60_000);
 
 /** Which connection set each awareness client id, per board (see messages.ts). */
@@ -130,6 +137,23 @@ const awarenessOwners = new Map<string, Map<number, string>>();
 /* ------------------------------------------------------------------ server */
 
 const extensions: Extension[] = [];
+if (env.COLLAB_REDIS_SYNC === 'true') {
+  // With several servers, only one saves a board at a time: the others fail to take its Redis
+  // lock and skip that save, which is how the extension is meant to work. Hocuspocus still prints
+  // each skip as an error with a stack trace, hundreds a minute under load, burying real errors.
+  // Drop exactly that message; every other error is printed as before.
+  const printError = console.error.bind(console);
+  console.error = (...args: unknown[]) => {
+    const err = args[1] as { cause?: unknown } | undefined;
+    if (
+      args[0] === 'Caught error during storeDocumentHooks' &&
+      typeof err?.cause === 'string' &&
+      err.cause.startsWith('Could not acquire lock')
+    )
+      return;
+    printError(...args);
+  };
+}
 if (env.COLLAB_REDIS_SYNC === 'true')
   extensions.push(new RedisExtension({ createClient: () => new Redis(env.REDIS_URL) }));
 
@@ -146,7 +170,8 @@ const server = new Server(
     async onRequest({ request, response }) {
       if (request.url === '/healthz' || request.url === '/readyz') {
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end('{"ok":true}');
+        // The running build (the image's git SHA), so a deploy can check it reached every task.
+        response.end(JSON.stringify({ ok: true, version: process.env.SERVICE_VERSION ?? 'dev' }));
         // Rejecting with nothing stops Hocuspocus's default response.
         throw null;
       }
@@ -243,27 +268,16 @@ const server = new Server(
       if (rec && (context as Partial<Ctx>)?.user) sessionLog.add(rec.sessionId, update);
     },
 
-    async onStoreDocument({ documentName, document }) {
-      const state = Y.encodeStateAsUpdate(document);
-      const name = parseName(documentName);
-      if (name?.kind === 'notebook') {
-        await db
-          .insert(bookNotebooks)
-          .values({ bookId: name.bookId, userId: name.userId, state, updatedAt: new Date() })
-          .onConflictDoUpdate({
-            target: [bookNotebooks.bookId, bookNotebooks.userId],
-            set: { state, updatedAt: sql`now()` },
-          })
-          .catch((err: { code?: string }) => {
-            // The book was deleted meanwhile, and its notebooks with it.
-            if (err.code !== '23503') throw err;
-          });
-        return;
+    async onStoreDocument(payload) {
+      try {
+        await storeDocument(payload.documentName, payload.document);
+      } catch (err) {
+        // A board or notebook that can't be saved: its people still have it, in memory here
+        // and in their browsers, and the next save retries. Report it, then let Hocuspocus see it.
+        log('save failed', { documentName: payload.documentName, err: String(err) });
+        Sentry.captureException(err, { tags: { what: 'save' } });
+        throw err;
       }
-      await db
-        .insert(boardDocs)
-        .values({ boardId: documentName, state, updatedAt: new Date() })
-        .onConflictDoUpdate({ target: boardDocs.boardId, set: { state, updatedAt: sql`now()` } });
     },
 
     async afterUnloadDocument({ documentName }) {
@@ -275,6 +289,30 @@ const server = new Server(
   // The default is 100 MB: one message that size would stall everyone on this server.
   { maxPayload: 16 * 1024 * 1024 },
 );
+
+/** Saves a board's or notebook's whole state. */
+async function storeDocument(documentName: string, document: Y.Doc) {
+  const state = Y.encodeStateAsUpdate(document);
+  const name = parseName(documentName);
+  if (name?.kind === 'notebook') {
+    await db
+      .insert(bookNotebooks)
+      .values({ bookId: name.bookId, userId: name.userId, state, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: [bookNotebooks.bookId, bookNotebooks.userId],
+        set: { state, updatedAt: sql`now()` },
+      })
+      .catch((err: { code?: string }) => {
+        // The book was deleted meanwhile, and its notebooks with it.
+        if (err.code !== '23503') throw err;
+      });
+    return;
+  }
+  await db
+    .insert(boardDocs)
+    .values({ boardId: documentName, state, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: boardDocs.boardId, set: { state, updatedAt: sql`now()` } });
+}
 
 /* ------------------------------------------------------------------ signals from the API */
 

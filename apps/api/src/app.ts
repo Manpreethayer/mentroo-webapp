@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import { authPlugin, type TokenVerifier } from '@mentroo/auth';
 import type { Db } from '@mentroo/db';
 import { LIMITS } from '@mentroo/shared';
+import * as Sentry from '@sentry/node';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
   hasZodFastifySchemaValidationErrors,
@@ -122,7 +123,16 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
         .send({ statusCode: 400, error: 'bad_request', message: 'Some fields are invalid.' });
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
-    if (status >= 500) req.log.error({ err }, 'request failed');
+    if (status >= 500) {
+      req.log.error({ err }, 'request failed');
+      // The route's pattern (/boards/:id), never the URL itself, and the person's id at most.
+      Sentry.withScope((scope) => {
+        scope.setTag('route', req.routeOptions.url ?? 'unknown');
+        scope.setTag('method', req.method);
+        if (req.user) scope.setUser({ id: req.user.id });
+        Sentry.captureException(err);
+      });
+    }
     return reply.code(status).send({
       statusCode: status,
       error: status >= 500 ? 'internal' : 'bad_request',
@@ -130,13 +140,15 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
     });
   });
 
-  app.get('/healthz', async () => ({ ok: true }));
+  // The running build (the image's git SHA), so a deploy can check it reached every task.
+  const version = process.env.SERVICE_VERSION ?? 'dev';
+  app.get('/healthz', async () => ({ ok: true, version }));
   app.get('/readyz', async (_req, reply) => {
     try {
       await Promise.all([deps.dbPing(), deps.redis.ping()]);
-      return { ok: true };
+      return { ok: true, version };
     } catch {
-      return reply.code(503).send({ ok: false });
+      return reply.code(503).send({ ok: false, version });
     }
   });
 
