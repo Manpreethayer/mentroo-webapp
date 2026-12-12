@@ -62,11 +62,11 @@ export default function ReadPage() {
   if (missing)
     return (
       <MessagePage
-        title="This book isn’t here"
+        title="This PDF isn’t here"
         message="It was deleted, or it isn’t in your library."
       >
         <Button asChild>
-          <Link href="/dashboard/books">Your books</Link>
+          <Link href="/dashboard/books">Your library</Link>
         </Button>
       </MessagePage>
     );

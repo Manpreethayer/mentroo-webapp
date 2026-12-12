@@ -94,7 +94,7 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
       .select()
       .from(books)
       .where(and(eq(books.id, bookId), eq(books.ready, true), bookReadableBy(userId)));
-    if (!row) throw new HttpError(404, 'not_found', 'That book isn’t here any more.');
+    if (!row) throw new HttpError(404, 'not_found', 'That PDF isn’t here any more.');
     return row;
   }
 
@@ -103,7 +103,7 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
       .select()
       .from(books)
       .where(and(eq(books.id, bookId), eq(books.ownerId, userId)));
-    if (!row) throw new HttpError(404, 'not_found', 'That book isn’t in your library.');
+    if (!row) throw new HttpError(404, 'not_found', 'That PDF isn’t in your library.');
     return row;
   }
 
@@ -134,7 +134,7 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
       const user = currentUser(req);
       // A library is kept, so it needs an account (a guest's things are deleted after a week).
       if (user.isAnonymous)
-        throw new HttpError(403, 'sign_in_required', 'Sign in to keep books in your library.');
+        throw new HttpError(403, 'sign_in_required', 'Sign in to keep PDFs in your library.');
       await ensureProfile(db, user);
       // Uploads that were started and dropped don't count (or linger).
       await db
@@ -154,13 +154,13 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new HttpError(
           409,
           'library_full',
-          `Your library is full (${LIMITS.libraryBytes / 1024 ** 3} GB). Delete a book to make room.`,
+          `Your library is full (${LIMITS.libraryBytes / 1024 ** 3} GB). Delete a PDF to make room.`,
         );
       if (n >= LIMITS.booksPerUser)
         throw new HttpError(
           409,
           'too_many',
-          `Your library holds up to ${LIMITS.booksPerUser} books. Delete one to add another.`,
+          `Your library holds up to ${LIMITS.booksPerUser} PDFs. Delete one to add another.`,
         );
       const id = crypto.randomUUID();
       const key = `users/${user.id}/books/${id}.pdf`;
@@ -305,7 +305,7 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
       const user = currentUser(req);
       const book = await owned(req.params.id, user.id);
       if (!book.ready)
-        throw new HttpError(409, 'not_uploaded', 'That book hasn’t finished uploading.');
+        throw new HttpError(409, 'not_uploaded', 'That PDF hasn’t finished uploading.');
       const [existing] = await db
         .select({ id: boards.id })
         .from(boardBooks)

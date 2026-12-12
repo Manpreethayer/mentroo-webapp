@@ -202,7 +202,7 @@ export function PeoplePanel({
                 </Label>
                 <p className="text-muted-foreground text-xs">
                   {board.kind === 'reading'
-                    ? 'Off: only you highlight and draw on the book. Private notes still work.'
+                    ? 'Off: only you highlight and draw on the PDF. Private notes still work.'
                     : 'Off: only you can draw.'}
                 </p>
               </div>

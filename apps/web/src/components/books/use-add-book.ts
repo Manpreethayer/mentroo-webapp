@@ -18,7 +18,7 @@ export function useAddBook() {
     try {
       return await uploadBook(file, setProgress);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'The book could not be added.');
+      toast.error(err instanceof Error ? err.message : 'The PDF could not be added.');
       return null;
     } finally {
       setProgress(null);

@@ -4,7 +4,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { SoloReader } from '@/components/reader/reader';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { type LocalBook as Book, getBook, updateBook } from '@/lib/local/store';
+import { DEVICE_USER } from '@/lib/local/retag';
+import { type LocalBook as Book, getBook, onLocalChange, updateBook } from '@/lib/local/store';
+import { leaveIfMoved } from './account';
 import { SignInToShare } from './dialogs';
 
 const NARROW = '(max-width: 799px)';
@@ -30,11 +32,16 @@ export function LocalBook({ id }: { id: string }) {
   useEffect(() => {
     getBook(id).then(
       (b) => {
+        if (!b && leaveIfMoved('book', id)) return;
         setBook(b ?? 'missing');
         if (b) void updateBook(id, { openedAt: Date.now() });
       },
       () => setBook('missing'),
     );
+    // Moved into the account from another tab: follow it there.
+    return onLocalChange(() => {
+      void getBook(id).then((b) => !b && leaveIfMoved('book', id));
+    });
   }, [id]);
   useEffect(() => {
     if (book && book !== 'missing') document.title = `${book.name} · Mentroo`;
@@ -43,12 +50,12 @@ export function LocalBook({ id }: { id: string }) {
   if (book === 'missing')
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <h1 className="font-semibold text-xl">This book isn’t on this device</h1>
+        <h1 className="font-semibold text-xl">This PDF isn’t on this device</h1>
         <p className="max-w-sm text-muted-foreground">
-          Books added without an account are kept in the browser they were added in.
+          PDFs added without an account are kept in the browser they were added in.
         </p>
         <Button asChild>
-          <a href="/local">Your boards and books</a>
+          <a href="/dashboard/books">Your library</a>
         </Button>
       </div>
     );
@@ -62,14 +69,14 @@ export function LocalBook({ id }: { id: string }) {
     <div className="fixed inset-0">
       <SoloReader
         book={{ id: book.id, name: book.name, pages: book.pages, mine: true, coverUrl: null }}
-        meId="local"
+        meId={DEVICE_USER}
         meName="You"
         mobile={mobile}
         onDevice
-        onBack={() => window.location.assign('/local')}
+        onBack={() => window.location.assign('/dashboard/books')}
         onReadTogether={() => setSharing(true)}
       />
-      <SignInToShare open={sharing} onOpenChange={setSharing} what="book" />
+      <SignInToShare open={sharing} onOpenChange={setSharing} what="book" id={book.id} />
     </div>
   );
 }
