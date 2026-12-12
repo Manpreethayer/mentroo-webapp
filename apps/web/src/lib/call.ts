@@ -24,6 +24,50 @@ export interface CallState {
   camOn: boolean;
   local: MediaStream | null;
   remotes: Participant[];
+  /** The microphone and camera in use (device ids), null when there's none. */
+  micId: string | null;
+  camId: string | null;
+  /** Something worth telling, not an error: a device was unplugged and another took over. */
+  notice: string | null;
+}
+
+/** Your microphone and camera choice, kept in this browser for the next call. */
+const DEVICES_KEY = 'mentroo:call-devices';
+type DevicePrefs = { mic?: string; cam?: string };
+function savedDevices(): DevicePrefs {
+  try {
+    return JSON.parse(localStorage.getItem(DEVICES_KEY) ?? '{}') as DevicePrefs;
+  } catch {
+    return {};
+  }
+}
+function saveDevice(kind: TrackName, id: string) {
+  try {
+    localStorage.setItem(
+      DEVICES_KEY,
+      JSON.stringify({ ...savedDevices(), [kind === 'audio' ? 'mic' : 'cam']: id }),
+    );
+  } catch {
+    // Private mode or storage full: the choice lasts for this call only.
+  }
+}
+
+const AUDIO: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+/** Why media couldn't start, in words for the person. */
+function mediaError(err: unknown) {
+  if (err instanceof DOMException) {
+    if (err.name === 'NotAllowedError')
+      return 'Allow camera and microphone access to join the call.';
+    if (err.name === 'NotFoundError') return 'No camera or microphone found.';
+    if (err.name === 'NotReadableError')
+      return 'Your camera or microphone is in use by another app. Close it and try again.';
+  }
+  return err instanceof Error ? err.message : 'Could not join the call.';
 }
 
 /** Camera capped like Grinzu calls: small, 24 fps, ~600 kbps. Enough to see a face next to a board. */
@@ -55,6 +99,10 @@ export class BoardCall {
   private pc: RTCPeerConnection | null = null;
   private sessionId: string | null = null;
   private localStream: MediaStream | null = null;
+  /** What you send, by kind: a device switch swaps the track here, with no renegotiation. */
+  private senders = new Map<TrackName, RTCRtpSender>();
+  /** Device switches run one at a time. */
+  private switching: Promise<unknown> = Promise.resolve();
   /** Serializes negotiation: one offer/answer at a time on the peer connection. */
   private queue: Promise<unknown> = Promise.resolve();
   /** remote SFU session → what we pulled from it */
@@ -71,6 +119,9 @@ export class BoardCall {
     camOn: true,
     local: null,
     remotes: [],
+    micId: null,
+    camId: null,
+    notice: null,
   };
   private listeners = new Set<(s: CallState) => void>();
   /** Who's in the call, as last seen: awareness also changes with every pointer move. */
@@ -133,6 +184,11 @@ export class BoardCall {
     return this.localStream?.getAudioTracks()[0] ?? null;
   }
 
+  /** Dismiss the current notice. */
+  clearNotice() {
+    this.set({ notice: null });
+  }
+
   private set(patch: Partial<CallState>) {
     this.state = { ...this.state, ...patch };
     for (const fn of this.listeners) fn(this.state);
@@ -140,14 +196,10 @@ export class BoardCall {
 
   async join(opts: { video: boolean } = { video: true }) {
     if (this.state.status === 'joining' || this.state.status === 'joined') return;
-    this.set({ status: 'joining', error: null });
+    this.set({ status: 'joining', error: null, notice: null });
     try {
-      if (!this.localStream) {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: opts.video ? VIDEO : false,
-        });
-      }
+      if (!this.localStream) this.localStream = await this.openMedia(opts.video);
+      for (const track of this.localStream.getTracks()) this.watchTrack(track);
       await this.connect();
       this.awareness.on('change', this.onAwareness);
       this.set({
@@ -155,20 +207,133 @@ export class BoardCall {
         local: this.localStream,
         camOn: this.localStream.getVideoTracks().some((t) => t.enabled),
         micOn: this.localStream.getAudioTracks().some((t) => t.enabled),
+        ...this.deviceIds(),
       });
       this.syncPeers();
     } catch (err) {
-      const message =
-        err instanceof DOMException && err.name === 'NotAllowedError'
-          ? 'Allow camera and microphone access to join the call.'
-          : err instanceof DOMException && err.name === 'NotFoundError'
-            ? 'No camera or microphone found.'
-            : err instanceof Error
-              ? err.message
-              : 'Could not join the call.';
       this.teardown();
-      this.set({ status: 'failed', error: message });
+      this.set({ status: 'failed', error: mediaError(err) });
     }
+  }
+
+  /**
+   * The microphone and camera, as chosen last time (or the defaults if those are gone). Without a
+   * usable camera (none, refused, or busy in another app) you still join with your microphone.
+   */
+  private async openMedia(video: boolean) {
+    const { mic, cam } = savedDevices();
+    const audio = { ...AUDIO, ...(mic && { deviceId: { ideal: mic } }) };
+    if (!video) return navigator.mediaDevices.getUserMedia({ audio });
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio,
+        video: { ...VIDEO, ...(cam && { deviceId: { ideal: cam } }) },
+      });
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      if (
+        !['NotFoundError', 'NotReadableError', 'OverconstrainedError', 'NotAllowedError'].includes(
+          name,
+        )
+      )
+        throw err;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio });
+      this.set({ notice: 'Your camera isn’t available, so you joined with your microphone only.' });
+      return stream;
+    }
+  }
+
+  private deviceIds() {
+    const id = (t: MediaStreamTrack | undefined) => t?.getSettings().deviceId ?? null;
+    return {
+      micId: id(this.localStream?.getAudioTracks()[0]),
+      camId: id(this.localStream?.getVideoTracks()[0]),
+    };
+  }
+
+  /** A device unplugged mid-call (its track ends): switch to another one of the same kind. */
+  private watchTrack(track: MediaStreamTrack) {
+    track.addEventListener('ended', () => {
+      if (!this.localStream?.getTracks().includes(track)) return; // replaced on purpose
+      const kind = track.kind as TrackName;
+      void this.switchDevice(kind, null).then((ok) => {
+        if (ok)
+          this.set({
+            notice:
+              kind === 'audio'
+                ? 'Your microphone was disconnected. Switched to another one.'
+                : 'Your camera was disconnected. Switched to another one.',
+          });
+        else if (kind === 'audio') {
+          this.setMic(false);
+          this.set({ notice: 'Your microphone was disconnected, and there’s no other one.' });
+        } else {
+          this.setCam(false);
+          this.set({ notice: 'Your camera was disconnected, and there’s no other one.' });
+        }
+      });
+    });
+  }
+
+  /**
+   * Use another microphone or camera (null: the default) without leaving the call. The new track
+   * replaces the old one in what you send, so nobody's view or sound drops for long. Resolves
+   * false if it couldn't be switched (the old device stays when it can).
+   */
+  chooseDevice(kind: TrackName, deviceId: string) {
+    return this.switchDevice(kind, deviceId);
+  }
+
+  private switchDevice(kind: TrackName, deviceId: string | null): Promise<boolean> {
+    const run = async () => {
+      const stream = this.localStream;
+      const old = kind === 'audio' ? stream?.getAudioTracks()[0] : stream?.getVideoTracks()[0];
+      if (!stream || !old) return false;
+      if (deviceId && old.getSettings().deviceId === deviceId && old.readyState === 'live')
+        return true;
+      const base = kind === 'audio' ? AUDIO : VIDEO;
+      const constraints = { ...base, ...(deviceId && { deviceId: { exact: deviceId } }) };
+      const enabled = old.enabled;
+      // Phones can't open two cameras at once: let go of the old one first.
+      if (kind === 'video') old.stop();
+      let next: MediaStreamTrack | undefined;
+      try {
+        const got = await navigator.mediaDevices.getUserMedia({ [kind]: constraints });
+        next = kind === 'audio' ? got.getAudioTracks()[0] : got.getVideoTracks()[0];
+      } catch {
+        next = undefined;
+      }
+      if (!next) {
+        // Couldn't open it: on a camera switch, get the previous camera back if possible.
+        if (kind === 'video' && old.readyState === 'ended') {
+          const back = await navigator.mediaDevices
+            .getUserMedia({
+              video: { ...VIDEO, deviceId: { ideal: old.getSettings().deviceId ?? '' } },
+            })
+            .then((g) => g.getVideoTracks()[0])
+            .catch(() => undefined);
+          if (back) this.swapTrack(old, back, enabled);
+        }
+        return false;
+      }
+      this.swapTrack(old, next, enabled);
+      await this.senders.get(kind)?.replaceTrack(next);
+      const id = next.getSettings().deviceId;
+      if (deviceId && id) saveDevice(kind, id);
+      this.set({ local: stream, ...this.deviceIds() });
+      return true;
+    };
+    const next = this.switching.then(run, run);
+    this.switching = next.catch(() => false);
+    return next;
+  }
+
+  private swapTrack(old: MediaStreamTrack, next: MediaStreamTrack, enabled: boolean) {
+    next.enabled = enabled;
+    this.localStream?.removeTrack(old);
+    old.stop();
+    this.localStream?.addTrack(next);
+    this.watchTrack(next);
   }
 
   private async connect() {
@@ -192,6 +357,7 @@ export class BoardCall {
           sendEncodings: [{ maxBitrate: VIDEO_BITRATE, maxFramerate: 24 }],
         }),
       });
+      this.senders.set(name, t.sender);
       transceivers.push([t, name]);
     }
     const offer = await pc.createOffer();
@@ -468,6 +634,7 @@ export class BoardCall {
   private closePeer() {
     this.pc?.close();
     this.pc = null;
+    this.senders.clear();
     this.sessionId = null;
     this.pulled.clear();
     this.streams.clear();
@@ -489,6 +656,14 @@ export class BoardCall {
 
   leave() {
     this.teardown();
-    this.set({ status: 'idle', local: null, remotes: [], error: null });
+    this.set({
+      status: 'idle',
+      local: null,
+      remotes: [],
+      error: null,
+      micId: null,
+      camId: null,
+      notice: null,
+    });
   }
 }

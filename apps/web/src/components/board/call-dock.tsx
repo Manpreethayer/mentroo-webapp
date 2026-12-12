@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -28,6 +29,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type BoardCall, type CallState, MAX_REMOTE_VIDEOS, type Participant } from '@/lib/call';
 import { cn } from '@/lib/utils';
+import { DeviceMenu } from './device-menu';
 
 /** Your own entry among the participants. */
 const ME = 'me';
@@ -107,15 +109,25 @@ export function CallDock({
   recording,
   presenting,
   compact = false,
+  onLeave,
 }: {
   call: BoardCall;
   recording: boolean;
   presenting: boolean;
+  /** After you press Leave call. */
+  onLeave?: () => void;
   /** Something covers the board on a small screen (the reader): Join call shrinks to an icon. */
   compact?: boolean;
 }) {
   const s = useCall(call);
   const inCall = s.status === 'joined' || s.status === 'reconnecting';
+
+  // A device that was unplugged and replaced, or a camera that couldn't start: say so once.
+  useEffect(() => {
+    if (!s.notice) return;
+    toast.message(s.notice);
+    call.clearNotice();
+  }, [s.notice, call]);
 
   const [chosen, setChosen] = useRemembered<View>('mentroo:call-view', VIEWS, () =>
     onPhone() ? 'speaker' : 'everyone',
@@ -273,6 +285,7 @@ export function CallDock({
             >
               {s.camOn ? <Video /> : <VideoOff />}
             </IconButton>
+            <DeviceMenu call={call} state={s} />
             <DropdownMenu>
               {/* No tooltip: it would come back as the menu closes, over the speaker's name. */}
               <DropdownMenuTrigger asChild>
@@ -320,7 +333,10 @@ export function CallDock({
                   size="icon"
                   aria-label="Leave call"
                   className="size-9 bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                  onClick={() => call.leave()}
+                  onClick={() => {
+                    call.leave();
+                    onLeave?.();
+                  }}
                 >
                   <PhoneOff />
                 </Button>
