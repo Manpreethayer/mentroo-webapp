@@ -18,9 +18,9 @@ const fraunces = Fraunces({
 export const metadata: Metadata = {
   // Share previews (WhatsApp, Slack…) need absolute image URLs.
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3100'),
-  title: { default: 'Mentroo: the whiteboard with the call built in', template: '%s · Mentroo' },
+  title: { default: 'Mentroo: explain anything, together', template: '%s · Mentroo' },
   description:
-    'Draw and talk with one person or a whole group, and record it to watch later: the board and the voices together. Free to try, no sign-up.',
+    'The whiteboard with the call built in. Draw, talk and read PDFs together on one board, record it, and come back to it whenever you need. Free to start, no sign-up.',
 };
 
 export const viewport: Viewport = {

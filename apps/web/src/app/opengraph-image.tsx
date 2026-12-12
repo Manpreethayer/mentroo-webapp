@@ -2,7 +2,7 @@ import { ImageResponse } from 'next/og';
 import { markSvg } from '@/components/logo';
 
 /** The picture shown when a Mentroo link is shared (WhatsApp, Slack, iMessage, X…). */
-export const alt = 'Mentroo: the whiteboard with the call built in';
+export const alt = 'Mentroo: explain anything, together';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -55,10 +55,10 @@ export default function OpenGraphImage() {
         <div style={{ fontSize: 92, fontWeight: 700, letterSpacing: -2 }}>Mentroo</div>
       </div>
       <div style={{ marginTop: 36, fontSize: 46, lineHeight: 1.2 }}>
-        The whiteboard with the call built in.
+        Explain anything, together.
       </div>
       <div style={{ marginTop: 20, fontSize: 30, color: '#5d636c' }}>
-        Draw, talk, and record it to watch later. Free to try, no sign-up.
+        The whiteboard with the call built in. Draw, talk, read and record.
       </div>
     </div>,
     size,

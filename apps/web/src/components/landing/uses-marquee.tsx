@@ -31,7 +31,7 @@ const WHO: [LucideIcon, string][] = [
   [Briefcase, 'Interviews'],
   [Presentation, 'Workshops'],
   [Compass, 'Mentoring'],
-  [MessagesSquare, 'Client calls'],
+  [MessagesSquare, 'Office hours'],
   [BookOpen, 'Classes'],
 ];
 
@@ -41,11 +41,11 @@ const WHAT: [LucideIcon, string][] = [
   [PenTool, 'Wireframes'],
   [Brain, 'Mind maps'],
   [Workflow, 'Flowcharts'],
-  [ClipboardList, 'Sprint retros'],
-  [Code2, 'Coding interviews'],
+  [ClipboardList, 'Homework help'],
+  [Code2, 'Technical interviews'],
   [Calculator, 'Exam prep'],
-  [MapIcon, 'Roadmaps'],
-  [Rocket, 'Launch plans'],
+  [MapIcon, 'Lesson plans'],
+  [Rocket, 'Onboarding'],
 ];
 
 /** One rolling row. The list is drawn twice so the loop is seamless; the copy is hidden from screen readers. */

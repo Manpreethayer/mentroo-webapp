@@ -13,7 +13,7 @@ import {
   Type,
   Video,
 } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 const d = (s: number) => ({ '--d': `${s}s` }) as CSSProperties;
@@ -29,15 +29,13 @@ const SAM = 'hsl(170, 100%, 83%)';
  * the laser circles "Launch", the call sits in the corner and the session is recording.
  * Pure SVG and CSS (no Excalidraw on the landing page), and still under reduced motion.
  */
-export function HeroBoard({ className }: { className?: string }) {
+export function HeroBoard({ className, children }: { className?: string; children?: ReactNode }) {
   return (
     <div
       className={cn(
         'relative overflow-hidden rounded-2xl border bg-card shadow-2xl shadow-primary/10 ring-1 ring-black/5',
         className,
       )}
-      role="img"
-      aria-label="A Mentroo board in use: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer, two people on the call, and the recording timer."
     >
       {/* Top bar, as in the app. */}
       <div className="flex items-center justify-between gap-3 border-b bg-background/60 px-3 py-2">
@@ -98,7 +96,8 @@ export function HeroBoard({ className }: { className?: string }) {
           fill="none"
           strokeLinecap="round"
           strokeLinejoin="round"
-          aria-hidden="true"
+          role="img"
+          aria-label="A Mentroo board in use: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer, two people on the call, and the recording timer."
         >
           {/* Idea */}
           <path
@@ -274,6 +273,7 @@ export function HeroBoard({ className }: { className?: string }) {
           </span>
           <span className="px-1.5 text-muted-foreground text-xs">100%</span>
         </div>
+        {children}
       </div>
     </div>
   );

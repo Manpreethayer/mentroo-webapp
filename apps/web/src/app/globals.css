@@ -499,6 +499,126 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
   }
 }
 
+/* Scroll reveal: sections rise and sharpen as they come into view (the page sets data-shown).
+   Animations inside wait until then, so a visual's strokes draw when you can see them. Only
+   with scripting on (without it nothing would set data-shown) and motion allowed. */
+.reveal {
+  transition:
+    opacity 0.8s cubic-bezier(0.2, 0.7, 0.2, 1),
+    transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1),
+    filter 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: var(--d, 0s);
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .reveal:not([data-shown]) {
+    opacity: 0;
+    transform: translateY(28px);
+    filter: blur(6px);
+  }
+  .reveal-scale:not([data-shown]) {
+    transform: translateY(28px) scale(0.97);
+  }
+  .reveal:not([data-shown]) * {
+    animation-play-state: paused;
+  }
+}
+
+/* A highlighter stroke sweeping across a line of text. */
+.highlight-in {
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: highlight-in 0.7s cubic-bezier(0.3, 0.7, 0.3, 1) forwards;
+  animation-delay: var(--d, 0s);
+}
+@keyframes highlight-in {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* A cursor drifting a little around one spot. */
+.wander-small {
+  animation: wander-small 7s ease-in-out infinite;
+}
+@keyframes wander-small {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  35% {
+    transform: translate(-38px, -22px);
+  }
+  70% {
+    transform: translate(18px, 14px);
+  }
+}
+
+/* A flashcard turning over, pausing on each side. */
+.flip {
+  transform-style: preserve-3d;
+  animation: flip 8s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+  animation-delay: 1.5s;
+}
+@keyframes flip {
+  0%,
+  40% {
+    transform: rotateY(0);
+  }
+  50%,
+  90% {
+    transform: rotateY(180deg);
+  }
+  100% {
+    transform: rotateY(360deg);
+  }
+}
+
+/* Bento cards: a soft lime light under the pointer, and a brighter edge. */
+.spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s;
+  background: radial-gradient(
+    420px circle at var(--x, 50%) var(--y, 50%),
+    color-mix(in oklch, var(--brand) 9%, transparent),
+    transparent 65%
+  );
+  z-index: 1;
+}
+.spotlight:hover::before {
+  opacity: 1;
+}
+
+/* The final call to action's glow, slowly breathing. */
+.cta-glow {
+  animation: cta-glow 8s ease-in-out infinite;
+}
+@keyframes cta-glow {
+  50% {
+    opacity: 0.38;
+    scale: 1.08;
+  }
+}
+
+/* FAQ answers open smoothly where the browser can animate to auto height. */
+.faq {
+  interpolate-size: allow-keywords;
+}
+.faq::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size 0.3s ease,
+    content-visibility 0.3s allow-discrete;
+}
+.faq[open]::details-content {
+  block-size: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .draw,
   .draw-fill,
@@ -513,9 +633,19 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
     opacity: 0;
   }
   .wander,
+  .wander-small,
   .talking,
-  .wave {
+  .wave,
+  .flip,
+  .cta-glow {
     animation: none;
+  }
+  .highlight-in {
+    animation: none;
+    transform: none;
+  }
+  .faq::details-content {
+    transition: none;
   }
   /* Still: one copy of each list, wrapped and centred. */
   .marquee-wrap {
