@@ -7,6 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
+    "demo:setup": "node scripts/demo.mjs setup",
+    "demo:migrate": "node scripts/demo.mjs migrate",
+    "demo:deploy": "node scripts/demo.mjs deploy",
+    "demo:web": "node scripts/demo.mjs web",
+    "demo:api": "node scripts/demo.mjs api",
+    "demo:collab": "node scripts/demo.mjs collab",
+    "demo:test": "node --test scripts/demo.test.mjs",
     "dev": "turbo run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
