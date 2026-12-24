@@ -26,13 +26,14 @@ const { reporting } = await import('../src/sentry');
 describe('error reports', () => {
   afterAll(() => new Promise<void>((r) => ingest.close(() => r())));
 
-  it('carry the error, service and release, never tokens, emails or bodies', async () => {
+  it('keep service and release while removing raw error text and secrets', async () => {
     expect(reporting).toBe(true);
     Sentry.withScope((scope) => {
       scope.setUser({ id: 'user-1', email: 'someone@example.com' });
       scope.setContext('request', {});
       Sentry.captureEvent({
-        message: 'board save failed',
+        message: 'board save failed: confidential board title',
+        extra: { cause: 'private database parameters' },
         level: 'error',
         request: {
           url: 'https://mentroo.com/b/123#i=invite-token-secret',
@@ -44,7 +45,10 @@ describe('error reports', () => {
     });
     await Sentry.flush(5000);
     const sent = received.join('\n');
-    expect(sent).toContain('board save failed');
+    expect(sent).toContain('Application error');
+    expect(sent).not.toMatch(
+      /board save failed|confidential board title|private database parameters/,
+    );
     expect(sent).toContain('"service":"api"');
     expect(sent).toContain('abc123');
     expect(sent).toContain('https://mentroo.com/b/123');

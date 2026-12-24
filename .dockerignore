@@ -9,3 +9,11 @@
 .git
 supabase/.temp
 supabase/.branches
+.pnpm-store
+.vercel
+test-results
+playwright-report
+*.log
+**/*.tsbuildinfo
+apps/web/public/fonts
+apps/web/public/pdfjs

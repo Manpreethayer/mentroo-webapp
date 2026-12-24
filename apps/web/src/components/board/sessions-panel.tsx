@@ -1,6 +1,7 @@
 'use client';
 
 import type { Session } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import { Mic, PlayCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback } from 'react';
@@ -47,7 +48,7 @@ export function SessionsPanel({
         <SheetHeader>
           <SheetTitle>Recordings</SheetTitle>
           <SheetDescription>
-            Watch the board being drawn, with the sound of the call.
+            Watch the board being drawn{FEATURES.audioCalls && ', with the sound of the call'}.
           </SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-3 overflow-y-auto px-4 pb-4">
@@ -78,7 +79,7 @@ export function SessionsPanel({
             <p className="text-muted-foreground text-sm">
               Nothing recorded yet. {canRecord ? 'Press' : 'The host can press'}{' '}
               <b className="text-foreground">Record</b> at the top of the board to keep the drawing
-              and the call’s sound.
+              {FEATURES.audioCalls && ' and the call’s sound'}.
             </p>
           )}
           <ul className="space-y-1">

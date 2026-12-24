@@ -1,8 +1,53 @@
 import { withSentryConfig } from '@sentry/nextjs/config';
 import type { NextConfig } from 'next';
 import { EMBED_FRAME_SRC } from './src/lib/embeds';
+import legal from './src/lib/legal-config.json';
+
+// A hosted bundle cannot recover missing public configuration at runtime.
+if (process.env.MENTROO_DEPLOY_ENV || process.env.NEXT_PUBLIC_APP_ENV) {
+  const required = [
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'NEXT_PUBLIC_API_URL',
+    'NEXT_PUBLIC_COLLAB_URL',
+    'NEXT_PUBLIC_APP_URL',
+    'NEXT_PUBLIC_STORAGE_ORIGIN',
+  ];
+  if (process.env.NEXT_PUBLIC_APP_ENV === 'prod') {
+    required.push('NEXT_PUBLIC_TURNSTILE_SITE_KEY');
+    if (/^[123]x0+[A-Z]{2}$/.test(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? ''))
+      throw new Error('Production requires a live Turnstile key.');
+    if (
+      legal.draft ||
+      !legal.operator.trim() ||
+      !legal.businessAddress.trim() ||
+      !legal.grievanceOfficer.trim() ||
+      !Number.isFinite(Date.parse(legal.effective)) ||
+      [legal.grievanceEmail, legal.support, legal.privacy, legal.abuse, legal.security].some(
+        (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+      )
+    ) {
+      throw new Error(
+        'Production requires approved policies, an effective date, an operator and working contact details.',
+      );
+    }
+  }
+  const missing = required.filter((key) => !process.env[key]?.trim());
+  if (missing.length) throw new Error(`Missing public settings: ${missing.join(', ')}`);
+  if (
+    process.env.MENTROO_DEPLOY_ENV &&
+    process.env.NEXT_PUBLIC_APP_ENV !== process.env.MENTROO_DEPLOY_ENV
+  )
+    throw new Error('Vercel project environment does not match the deployment target');
+}
 
 const dev = process.env.NODE_ENV !== 'production';
+// WebKit upgrades even loopback assets to HTTPS. A local next start server
+// uses HTTP, while hosted builds always keep the upgrade directive.
+const localHttp =
+  !process.env.MENTROO_DEPLOY_ENV &&
+  !process.env.NEXT_PUBLIC_APP_ENV &&
+  /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/?$/.test(process.env.NEXT_PUBLIC_APP_URL ?? '');
 const origin = (url: string | undefined, fallback: string) => {
   const u = new URL(url ?? fallback);
   return `${u.protocol}//${u.host}`;
@@ -37,10 +82,17 @@ const csp = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  ...(dev ? [] : ['upgrade-insecure-requests']),
+  ...(dev || localHttp ? [] : ['upgrade-insecure-requests']),
 ].join('; ');
 
+const release = process.env.NEXT_PUBLIC_RELEASE;
 const securityHeaders = [
+  ...(process.env.NEXT_PUBLIC_APP_ENV === 'prod'
+    ? []
+    : [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]),
+  ...(release && /^[a-f0-9]{40}$/.test(release)
+    ? [{ key: 'X-Mentroo-Release', value: release }]
+    : []),
   { key: 'Content-Security-Policy', value: csp },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -50,11 +102,21 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Each corner of the canvas has controls. The dev badge intercepts Help.
+  devIndicators: false,
   poweredByHeader: false,
   reactStrictMode: true,
   allowedDevOrigins: ['127.0.0.1'],
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    const rules = [{ source: '/:path*', headers: securityHeaders }];
+    // Turbopack can reuse a stylesheet URL across dev edits while the HTML
+    // already contains new classes. Production keeps its hashed asset caching.
+    if (dev)
+      rules.push({
+        source: '/_next/static/chunks/:file(.*\\.css)',
+        headers: [{ key: 'Cache-Control', value: 'no-store' }],
+      });
+    return rules;
   },
 };
 

@@ -30,11 +30,11 @@ export function PresentButton({
       <TooltipTrigger asChild>
         <Button
           variant="outline"
-          className="h-9"
+          className="h-9 max-sm:size-11"
           aria-label="Present"
           onClick={() => presence.present()}
         >
-          <Presentation /> <span className="hidden sm:inline">Present</span>
+          <Presentation /> <span className="hidden lg:inline">Present</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent>

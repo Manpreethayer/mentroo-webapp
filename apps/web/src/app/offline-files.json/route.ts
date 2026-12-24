@@ -1,26 +1,53 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { FEATURES } from '@mentroo/shared/constants';
 
-// Made once, when the app is built.
 export const dynamic = 'force-static';
 
 /**
- * Every file of the app's built code, for the offline warm-up (components/local/offline.ts):
- * the service worker keeps them all, so any page that works offline opens offline, whichever
- * page was visited first. (The build splits code differently per page, so warming one page's
- * imports doesn't cover another's.)
+ * The page HTML includes the entry scripts, but the browser-only canvas is a dynamic
+ * import. Its chunks differ between /dashboard and /local/board. Index the latter's
+ * references at build time to include the chunks specific to that entry point.
+ * If the bundler changes format, prefer the full manifest over an incomplete board.
  */
 export async function GET() {
   const root = join(process.cwd(), '.next', 'static');
-  const files: string[] = [];
+  const all = new Set<string>();
+  const board = new Set<string>();
+  const helpers = new Map<string, string[]>();
+  const small = new Set<string>();
   async function walk(dir: string) {
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (!entry.name.endsWith('.map'))
-        files.push(`/_next/static/${relative(root, path).split('\\').join('/')}`);
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      if (entry.name.endsWith('.map')) continue;
+      const url = `/_next/static/${relative(root, path).split('\\').join('/')}`;
+      all.add(url);
+      if (FEATURES.books || !entry.name.endsWith('.js')) continue;
+      const source = await readFile(path, 'utf8');
+      const refs = Array.from(
+        source.matchAll(/["'](static\/chunks\/[\w.-]+\.(?:js|css))["']/g),
+        (ref) => `/_next/${ref[1]}`,
+      );
+      // The editor dynamically picks small helpers for file dialogs and canvas
+      // polyfills. Include these even when this browser hasn't needed one online.
+      // Bound the second level to avoid pulling in large optional modules.
+      if (Buffer.byteLength(source) <= 8 * 1024) small.add(url);
+      if (refs.length) helpers.set(url, refs);
+      if (source.includes('.LocalBoard')) for (const ref of refs) board.add(ref);
     }
   }
   await walk(root);
-  return Response.json(files);
+  for (const chunk of board) {
+    for (const ref of helpers.get(chunk) ?? []) if (small.has(ref)) board.add(ref);
+  }
+  const assets = [...board];
+  const complete =
+    assets.some((f) => f.endsWith('.css')) &&
+    assets.some((f) => f.endsWith('.js')) &&
+    assets.every((f) => all.has(f));
+  return Response.json(complete ? assets : [...all]);
 }

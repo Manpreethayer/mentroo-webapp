@@ -20,6 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
+import { env } from '@/lib/env';
 import { cn } from '@/lib/utils';
 
 const d = (s: number) => ({ '--d': `${s}s` }) as CSSProperties;
@@ -213,7 +214,7 @@ export function JoinVisual({ bare }: { bare?: boolean }) {
     <div className="w-full max-w-xs space-y-3">
       <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-2 text-xs shadow-sm">
         <Link2 className="size-3.5 shrink-0 text-brand" />
-        <span className="truncate text-muted-foreground">mentroo.com/b/…</span>
+        <span className="truncate text-muted-foreground">{new URL(env.appUrl).host}/b/…</span>
         <span className="ml-auto shrink-0 rounded-full bg-secondary px-2 py-0.5 font-medium text-secondary-foreground">
           Copied
         </span>
@@ -423,7 +424,7 @@ export function ShareVisual() {
       <p className="font-medium text-sm">Share this board</p>
       <div className="flex items-center gap-2 rounded-md border bg-background py-1 pr-1 pl-2.5 text-xs">
         <Link2 className="size-3.5 shrink-0 text-brand" />
-        <span className="truncate text-muted-foreground">mentroo.com/b/…</span>
+        <span className="truncate text-muted-foreground">{new URL(env.appUrl).host}/b/…</span>
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded bg-primary px-2 py-1 font-medium text-primary-foreground">
           <Copy className="size-3" /> Copy
         </span>

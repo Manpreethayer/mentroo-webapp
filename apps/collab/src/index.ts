@@ -4,28 +4,32 @@ import { Redis as RedisExtension } from '@hocuspocus/extension-redis';
 import { type Document, type Extension, OutgoingMessage, Server } from '@hocuspocus/server';
 import { type AuthUser, createTokenVerifier } from '@mentroo/auth';
 import {
+  agreements,
   and,
   boardDocs,
-  boardMembers,
-  boards,
   bookNotebooks,
   bookReadableBy,
   books,
   createDb,
+  createReadinessCheck,
   eq,
   isNull,
+  resolveBoardAccess,
   sessions,
   sessionUpdates,
   sql,
 } from '@mentroo/db';
 import {
+  AGREEMENT_VERSION,
   type CollabEvent,
+  FEATURES,
   LIMITS,
   LIVE,
   PEOPLE_CHANNEL,
   type PeopleSignal,
   SESSION_CHANNEL,
   type SessionSignal,
+  SNAPSHOT_CHANNEL,
 } from '@mentroo/shared';
 import * as Sentry from '@sentry/node';
 import { Redis } from 'ioredis';
@@ -51,17 +55,21 @@ const env = z
 const log = (msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ t: new Date().toISOString(), msg, ...extra }));
 
-const { db, close } = createDb(env.DATABASE_URL, { max: 5 });
+const { db, close, ping } = createDb(env.DATABASE_URL, { max: 5 });
 const verify = createTokenVerifier({
   supabaseUrl: env.SUPABASE_URL,
   jwtSecret: env.SUPABASE_JWT_SECRET,
 });
 const redis = new Redis(env.REDIS_URL);
 const sub = new Redis(env.REDIS_URL);
+const ready = createReadinessCheck(() => Promise.all([ping(), redis.ping()]));
 
 interface Ctx {
   user: AuthUser;
   role: 'owner' | 'participant';
+  viaCollection?: string;
+  canEdit?: boolean;
+  revision?: number;
 }
 
 /* ------------------------------------------------------------------ session recording */
@@ -75,7 +83,10 @@ const recording = new Map<string, { sessionId: string }>();
 const sessionLog = new SessionLog(
   (rows) => db.insert(sessionUpdates).values(rows),
   (sessionId, err) => {
-    log('session changes dropped', { sessionId, err: String(err) });
+    log('session changes dropped', {
+      sessionId,
+      errorType: err instanceof Error ? err.name : 'Error',
+    });
     Sentry.captureException(err, { tags: { what: 'recording write' }, extra: { sessionId } });
     for (const [boardId, rec] of recording)
       if (rec.sessionId === sessionId) logWholeBoard(boardId, sessionId);
@@ -126,7 +137,7 @@ async function markLive() {
 }
 const heartbeat = setInterval(() => {
   markLive().catch((err) => {
-    log('live mark failed', { err: String(err) });
+    log('live mark failed', { errorType: err instanceof Error ? err.name : 'Error' });
     Sentry.captureException(err, { tags: { what: 'live mark' } });
   });
 }, 60_000);
@@ -169,9 +180,15 @@ const server = new Server(
 
     async onRequest({ request, response }) {
       if (request.url === '/healthz' || request.url === '/readyz') {
-        response.writeHead(200, { 'content-type': 'application/json' });
+        const ok =
+          request.url === '/healthz' ||
+          (redis.status === 'ready' && sub.status === 'ready' && (await ready()));
+        response.writeHead(ok ? 200 : 503, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+        });
         // The running build (the image's git SHA), so a deploy can check it reached every task.
-        response.end(JSON.stringify({ ok: true, version: process.env.SERVICE_VERSION ?? 'dev' }));
+        response.end(JSON.stringify({ ok, version: process.env.SERVICE_VERSION ?? 'dev' }));
         // Rejecting with nothing stops Hocuspocus's default response.
         throw null;
       }
@@ -186,36 +203,50 @@ const server = new Server(
       }
       const name = parseName(documentName);
       if (!name) throw new Error('not_found');
+      const [accepted] = await db
+        .select({ version: agreements.version })
+        .from(agreements)
+        .where(and(eq(agreements.userId, user.id), eq(agreements.version, AGREEMENT_VERSION)));
+      if (!accepted) throw new Error('agreement_required');
       if (name.kind === 'notebook') {
         // Your own notebook, on a book you may read (yours, or on a board you're on). Yours to
         // write, even on a view-only board.
-        if (name.userId !== user.id) throw new Error('not_found');
+        if (!FEATURES.books || name.userId !== user.id) throw new Error('not_found');
         const [book] = await db
           .select({ id: books.id })
           .from(books)
-          .where(and(eq(books.id, name.bookId), bookReadableBy(user.id)));
+          .where(
+            and(
+              eq(books.id, name.bookId),
+              FEATURES.readingRooms ? bookReadableBy(user.id) : eq(books.ownerId, user.id),
+            ),
+          );
         if (!book) throw new Error('not_found');
         return { user, role: 'participant' };
       }
       const here = server.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0;
-      const [member] = await db
-        .select({ role: boardMembers.role, everyoneCanDraw: boards.everyoneCanDraw })
-        .from(boardMembers)
-        .innerJoin(boards, eq(boards.id, boardMembers.boardId))
-        .where(
-          and(
-            eq(boardMembers.boardId, name.boardId),
-            eq(boardMembers.userId, user.id),
-            isNull(boards.archivedAt),
-          ),
-        );
+      const member = await resolveBoardAccess(db, name.boardId, user.id, FEATURES.readingRooms);
       if (!member) throw new Error('not_found');
       // One crowded board mustn't slow the server for every other. The host always gets in.
       if (here >= LIMITS.peoplePerBoard && member.role !== 'owner')
         throw Object.assign(new Error('board_full'), { reason: 'board_full' });
       // The server enforces view-only: a read-only connection's edits are dropped, not just hidden.
-      connectionConfig.readOnly = member.role !== 'owner' && !member.everyoneCanDraw;
-      return { user, role: member.role };
+      connectionConfig.readOnly = !member.canEdit;
+      return {
+        user,
+        role: member.role,
+        viaCollection: member.collection?.id,
+        canEdit: member.canEdit,
+      };
+    },
+
+    // A reconnect may have missed a sharing change while offline.
+    async connected({ connection, context }) {
+      const ctx = context as Ctx;
+      if (ctx.role === 'participant' && ctx.canEdit !== undefined)
+        connection.sendStateless(
+          JSON.stringify({ type: 'board.permission', canDraw: !connection.readOnly }),
+        );
     },
 
     async beforeHandleMessage({ documentName, socketId, context, update, document }) {
@@ -253,7 +284,7 @@ const server = new Server(
     },
 
     async afterLoadDocument({ documentName, document }) {
-      if (parseName(documentName)?.kind !== 'board') return;
+      if (!FEATURES.recordings || parseName(documentName)?.kind !== 'board') return;
       // A session may already be running (this instance restarted, or nobody was connected when it began).
       const [running] = await db
         .select({ id: sessions.id })
@@ -274,7 +305,10 @@ const server = new Server(
       } catch (err) {
         // A board or notebook that can't be saved: its people still have it, in memory here
         // and in their browsers, and the next save retries. Report it, then let Hocuspocus see it.
-        log('save failed', { documentName: payload.documentName, err: String(err) });
+        log('save failed', {
+          documentName: payload.documentName,
+          errorType: err instanceof Error ? err.name : 'Error',
+        });
         Sentry.captureException(err, { tags: { what: 'save' } });
         throw err;
       }
@@ -326,9 +360,25 @@ function tell(doc: Document, event: CollabEvent, to: (c: Ctx) => boolean = () =>
   for (const conn of doc.getConnections()) if (to(conn.context as Ctx)) conn.sendStateless(payload);
 }
 
-await sub.subscribe(SESSION_CHANNEL, PEOPLE_CHANNEL);
+await sub.subscribe(
+  SNAPSHOT_CHANNEL,
+  PEOPLE_CHANNEL,
+  ...(FEATURES.recordings ? [SESSION_CHANNEL] : []),
+);
 sub.on('message', (channel, raw) => {
   void (async () => {
+    // Supply in-memory drawings that haven't reached the debounced database save.
+    if (channel === SNAPSHOT_CHANNEL) {
+      const { ids, request } = JSON.parse(raw) as { ids: string[]; request: string };
+      const reply = `${SNAPSHOT_CHANNEL}:${request}`;
+      for (const id of ids) {
+        const doc = server.hocuspocus.documents.get(id);
+        if (doc)
+          await redis.publish(reply, Buffer.concat([Buffer.from(id), Y.encodeStateAsUpdate(doc)]));
+      }
+      await redis.publish(reply, 'done');
+      return;
+    }
     if (channel === PEOPLE_CHANNEL) return people(JSON.parse(raw) as PeopleSignal);
     const { boardId, event } = JSON.parse(raw) as SessionSignal;
     const doc = server.hocuspocus.documents.get(boardId);
@@ -336,14 +386,86 @@ sub.on('message', (channel, raw) => {
       await startRecording(boardId, event.sessionId, doc);
     if (event.type === 'session.ended') await stopRecording(boardId, event.sessionId);
     if (doc) tell(doc, event);
-  })().catch((err) => log('signal failed', { err: String(err) }));
+  })().catch((err) =>
+    log('signal failed', { errorType: err instanceof Error ? err.name : 'Error' }),
+  );
 });
 
 /** The owner's actions on people, applied to this instance's connections. */
-function people(sig: PeopleSignal) {
+async function people(sig: PeopleSignal): Promise<void> {
+  if (sig.action === 'settings') return people({ action: 'board-access', boardId: sig.boardId });
+  if (sig.action === 'account-deleted') {
+    // End the deleted person's sessions on other people's boards too.
+    for (const doc of server.hocuspocus.documents.values()) {
+      for (const conn of doc.getConnections()) {
+        if ((conn.context as Ctx).user.id !== sig.userId) continue;
+        conn.sendStateless(JSON.stringify({ type: 'board.removed' }));
+        conn.close({ code: 4403, reason: 'removed' });
+      }
+    }
+    return;
+  }
+  if (sig.action === 'collection' || sig.action === 'board-access') {
+    // Only recheck active connections that depend on this grant. Freeze edits immediately.
+    const pending: Promise<void>[] = [];
+    for (const [id, doc] of server.hocuspocus.documents) {
+      if (sig.boardId && sig.boardId !== id) continue;
+      for (const conn of doc.getConnections()) {
+        const ctx = conn.context as Ctx;
+        if (ctx.role === 'owner' || (sig.userId && sig.userId !== ctx.user.id)) continue;
+        if (
+          sig.action === 'collection' &&
+          ctx.viaCollection !== sig.collectionId &&
+          !sig.userId &&
+          !sig.boardId
+        )
+          continue;
+        conn.readOnly = true;
+
+        const revision = (ctx.revision ?? 0) + 1;
+        ctx.revision = revision;
+        pending.push(
+          (async () => {
+            const access = await resolveBoardAccess(
+              db,
+              id,
+              ctx.user.id,
+              FEATURES.readingRooms,
+            ).catch(() => null);
+            if (ctx.revision !== revision) return;
+            if (!access) {
+              conn.sendStateless(JSON.stringify({ type: 'board.removed' }));
+              conn.close({ code: 4403, reason: 'removed' });
+              return;
+            }
+            ctx.viaCollection = access.collection?.id;
+            conn.readOnly = !access.canEdit;
+            // A write made while permissions were being checked may have been dropped.
+            // Request a fresh Yjs state vector when editing resumes.
+            if (access.canEdit)
+              conn.send(
+                new OutgoingMessage(doc.name)
+                  .createSyncMessage()
+                  .writeFirstSyncStepFor(doc)
+                  .toUint8Array(),
+              );
+            if (ctx.canEdit === access.canEdit) return;
+            ctx.canEdit = access.canEdit;
+            conn.sendStateless(
+              JSON.stringify({ type: 'board.settings', everyoneCanDraw: !conn.readOnly }),
+            );
+          })(),
+        );
+      }
+    }
+    await Promise.all(pending);
+    return;
+  }
   const doc = server.hocuspocus.documents.get(sig.boardId);
   if (!doc) return;
-  if (sig.action === 'mute')
+  if (sig.action === 'cloning')
+    tell(doc, { type: 'board.cloning', allowCloning: sig.allowCloning });
+  if (FEATURES.audioCalls && sig.action === 'mute')
     tell(doc, { type: 'call.muted' }, (c) =>
       sig.userId === 'everyone' ? c.role !== 'owner' : c.user.id === sig.userId,
     );
@@ -359,23 +481,6 @@ function people(sig: PeopleSignal) {
     // Everyone, owner included (another tab): the board is gone. Reconnects are refused.
     tell(doc, { type: 'board.removed' });
     for (const conn of doc.getConnections()) conn.close({ code: 4403, reason: 'deleted' });
-  }
-  if (sig.action === 'settings') {
-    for (const conn of doc.getConnections()) {
-      if ((conn.context as Ctx).role === 'owner') continue;
-      conn.readOnly = !sig.everyoneCanDraw;
-      // An edit someone made just as drawing was turned off was dropped here but kept on their
-      // device, and Yjs would then hold back everything they draw after it. Asking for what we
-      // are missing brings both sides back in step.
-      if (sig.everyoneCanDraw)
-        conn.send(
-          new OutgoingMessage(doc.name)
-            .createSyncMessage()
-            .writeFirstSyncStepFor(doc)
-            .toUint8Array(),
-        );
-    }
-    tell(doc, { type: 'board.settings', everyoneCanDraw: sig.everyoneCanDraw });
   }
 }
 

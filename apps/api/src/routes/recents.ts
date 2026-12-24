@@ -1,8 +1,21 @@
-import { and, boardMembers, boards, books, desc, eq, isNull, profiles, sql } from '@mentroo/db';
-import { LIMITS, RecentItem } from '@mentroo/shared';
+import {
+  and,
+  boardMembers,
+  boards,
+  books,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  profiles,
+  sql,
+} from '@mentroo/db';
+import { FEATURES, LIMITS, RecentItem } from '@mentroo/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { currentUser } from '../access';
+import { currentUser, enabledBoard } from '../access';
 
 /**
  * The sidebar's Recent: drawing boards and books you opened lately, newest first, labelled.
@@ -23,7 +36,8 @@ export const recentRoutes: FastifyPluginAsyncZod = async (app) => {
         response: { 200: z.array(RecentItem) },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
       const user = currentUser(req);
       const limit = req.query.limit ?? LIMITS.recents;
       const boardAt = sql<Date>`coalesce(${boardMembers.openedAt}, ${boardMembers.joinedAt})`;
@@ -33,22 +47,39 @@ export const recentRoutes: FastifyPluginAsyncZod = async (app) => {
           kind: boards.kind,
           title: boards.title,
           ownerId: boards.ownerId,
+          collectionId: boards.collectionId,
+          allowCloning: boards.allowCloning,
           ownerName: profiles.displayName,
           at: boardAt,
         })
         .from(boardMembers)
         .innerJoin(boards, eq(boards.id, boardMembers.boardId))
         .innerJoin(profiles, eq(profiles.id, boards.ownerId))
-        .where(and(eq(boardMembers.userId, user.id), isNull(boards.archivedAt)))
+        .where(
+          and(
+            eq(boardMembers.userId, user.id),
+            enabledBoard,
+            isNull(boards.archivedAt),
+            // Match direct access in resolveBoardAccess even for old link memberships.
+            or(
+              eq(boardMembers.role, 'owner'),
+              eq(boards.kind, 'reading'),
+              isNotNull(boardMembers.invitationId),
+              ne(boards.sharing, 'private'),
+            ),
+          ),
+        )
         .orderBy(desc(boardAt))
         .limit(limit);
       const bookAt = sql<Date>`coalesce(${books.openedAt}, ${books.createdAt})`;
-      const mine = await db
-        .select({ id: books.id, title: books.name, at: bookAt })
-        .from(books)
-        .where(and(eq(books.ownerId, user.id), eq(books.ready, true)))
-        .orderBy(desc(bookAt))
-        .limit(limit);
+      const mine = !FEATURES.books
+        ? []
+        : await db
+            .select({ id: books.id, title: books.name, at: bookAt })
+            .from(books)
+            .where(and(eq(books.ownerId, user.id), eq(books.ready, true)))
+            .orderBy(desc(bookAt))
+            .limit(limit);
 
       const items: RecentItem[] = [
         ...onBoards
@@ -61,6 +92,8 @@ export const recentRoutes: FastifyPluginAsyncZod = async (app) => {
             href: `/b/${b.id}`,
             at: new Date(b.at).toISOString(),
             ownerName: b.ownerId === user.id ? null : b.ownerName,
+            collectionId: b.ownerId === user.id ? b.collectionId : undefined,
+            allowCloning: b.allowCloning,
           })),
         ...mine.map((b) => ({
           kind: 'book' as const,

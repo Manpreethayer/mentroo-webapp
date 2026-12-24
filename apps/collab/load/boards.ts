@@ -23,9 +23,9 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
-import { boardMembers, boards, createDb, profiles, sessions, sql } from '@mentroo/db';
+import { agreements, boardMembers, boards, createDb, profiles, sessions, sql } from '@mentroo/db';
 import { testDatabase } from '@mentroo/db/testing';
-import { SESSION_CHANNEL } from '@mentroo/shared';
+import { AGREEMENT_VERSION, SESSION_CHANNEL } from '@mentroo/shared';
 import { Redis } from 'ioredis';
 import { allSynced, connect, draw, pct, sleep } from './workload';
 
@@ -70,10 +70,18 @@ async function main() {
     .insert(profiles)
     .values(plan.flatMap((b) => b.people.map((id) => ({ id, displayName: 'Load' }))));
   await db
-    .insert(boards)
+    .insert(agreements)
     .values(
-      plan.map((b) => ({ id: b.boardId, ownerId: b.people[0] as string, title: 'Load test' })),
+      plan.flatMap((b) => b.people.map((userId) => ({ userId, version: AGREEMENT_VERSION }))),
     );
+  await db.insert(boards).values(
+    plan.map((b) => ({
+      id: b.boardId,
+      ownerId: b.people[0] as string,
+      sharing: 'editor' as const,
+      title: 'Load test',
+    })),
+  );
   await db.insert(boardMembers).values(
     plan.flatMap((b) =>
       b.people.map((userId, i) => ({
@@ -89,6 +97,7 @@ async function main() {
     spawn(process.execPath, ['--import', 'tsx', '--conditions=@mentroo/source', 'src/index.ts'], {
       env: {
         ...process.env,
+        NEXT_PUBLIC_MENTROO_FEATURES: RECORD ? 'recordings' : '',
         NODE_ENV: 'production',
         COLLAB_PORT: String(port),
         COLLAB_REDIS_SYNC: SERVERS > 1 ? 'true' : 'false',

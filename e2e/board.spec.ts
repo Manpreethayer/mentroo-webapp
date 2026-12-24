@@ -1,4 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import { FEATURES } from '../packages/shared/src/features';
 import { api, boardReady, drawRectangle, person, shapes } from './helpers';
 
 /**
@@ -28,7 +29,30 @@ test.afterAll(async () => {
 test('the invited person joins, and both draw on one board live', async () => {
   await host.page.goto(`/b/${boardId}`);
   await boardReady(host.page);
-  const { body: board } = await api<{ inviteUrl: string }>(host.page, 'GET', `/boards/${boardId}`);
+  await expect(host.page.getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+  await expect(host.page.getByRole('button', { name: 'Record', exact: true })).toBeVisible({
+    visible: FEATURES.recordings,
+  });
+  await expect(host.page.getByRole('button', { name: 'Join call' })).toBeVisible({
+    visible: FEATURES.audioCalls,
+  });
+  const { body: board } = await api<{ inviteUrl: string }>(
+    host.page,
+    'PATCH',
+    `/boards/${boardId}/settings`,
+    { sharing: 'editor' },
+  );
+  if (!FEATURES.audioCalls) {
+    expect((await api(host.page, 'POST', `/boards/${boardId}/media/session`)).status).toBe(404);
+    expect((await api(host.page, 'POST', `/boards/${boardId}/people/everyone/mute`)).status).toBe(
+      404,
+    );
+  }
+  if (!FEATURES.recordings) {
+    expect((await api(host.page, 'GET', '/sessions')).status).toBe(404);
+    expect((await api(host.page, 'POST', `/boards/${boardId}/sessions`)).status).toBe(404);
+  }
+  if (!FEATURES.books) expect((await api(host.page, 'GET', '/books')).status).toBe(404);
   expect(board.inviteUrl).toContain(`/b/${boardId}#i=`);
 
   await guest.page.goto(board.inviteUrl);
@@ -81,4 +105,37 @@ test('someone without the invite can’t open the board', async ({ browser }) =>
   await expect(stranger.page.getByText('This board isn’t available')).toBeVisible();
   expect((await api(stranger.page, 'GET', `/boards/${boardId}`)).status).toBe(404);
   await stranger.context.close();
+});
+
+test('offline edits survive leaving the board and warn before sign-out', async () => {
+  const { page, context } = host;
+  await page.goto(`/b/${boardId}`);
+  await boardReady(page);
+  const before = await shapes(page);
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toHaveAttribute(
+    'data-storage',
+    'cloud',
+  );
+  await context.setOffline(true);
+  await expect(page.getByRole('button', { name: 'Offline', exact: true })).toHaveAttribute(
+    'data-storage',
+    'device',
+  );
+  await drawRectangle(page, { x: 700, y: 330 });
+  await expect.poll(() => shapes(page)).toBe(before + 1);
+  await page.getByRole('button', { name: 'Open sidebar' }).click();
+  await page.getByRole('button', { name: /e2e-/ }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page.getByText('Sign out with pending uploads?')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.goto('about:blank');
+  await context.setOffline(false);
+  await page.goto('/dashboard');
+  await page.getByRole('link', { name: 'Reopen board to sync' }).click();
+  await boardReady(page);
+  await expect.poll(() => shapes(page)).toBe(before + 1);
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', { name: 'Open E2E board' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Reopen board to sync' })).toHaveCount(0);
 });

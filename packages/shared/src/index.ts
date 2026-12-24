@@ -1,12 +1,25 @@
 import { z } from 'zod';
 import { LIMITS } from './constants';
+import { textLimit } from './text-schema';
 
-export { DOC, LIMITS, NOTEBOOK, notebookName } from './constants';
+export {
+  AGREEMENT_VERSION,
+  DOC,
+  FEATURES,
+  LIMITS,
+  NOTEBOOK,
+  notebookName,
+  resolveFeatures,
+} from './constants';
 export { IGNORED_ERRORS, MINIMAL_DATA_COLLECTION, scrubReport, withoutSecrets } from './scrub';
 
 /* ---------------------------------------------------------------- shared shapes */
 
-export const DisplayName = z.string().trim().min(1).max(LIMITS.displayName);
+export const DisplayName = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(...textLimit(LIMITS.displayName));
 export const Uuid = z.uuid();
 
 export const SfuDescription = z.object({
@@ -53,10 +66,17 @@ export interface Page<T> {
 
 /* ---------------------------------------------------------------- boards */
 
-export const BoardTitle = z.string().trim().min(1).max(LIMITS.boardTitle);
+export const BoardTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(...textLimit(LIMITS.boardTitle));
 
 /** A saved board on the owner's dashboard. */
 export const BoardSummary = z.object({
+  collectionTitle: z.string().nullable().optional(),
+  allowCloning: z.boolean().optional(),
+  collectionId: Uuid.nullable().optional(),
   id: Uuid,
   title: z.string(),
   savedAt: z.string(),
@@ -79,21 +99,80 @@ export type BoardScope = z.infer<typeof BoardScope>;
 
 export const BoardListQuery = PageQuery.extend({
   scope: BoardScope.optional(),
+  collection: z.union([Uuid, z.literal('root')]).optional(),
   /** Search by name. */
-  q: z.string().trim().max(80).optional(),
+  q: z
+    .string()
+    .trim()
+    .refine(...textLimit(LIMITS.search))
+    .optional(),
 });
 export type BoardListQuery = z.infer<typeof BoardListQuery>;
 
 /** Create a saved board, rename one, or save a quick board: all just need a title. */
 export const BoardTitleBody = z.object({ title: BoardTitle });
 
+export const CollectionSharing = z.enum(['private', 'viewer', 'editor']);
+export type CollectionSharing = z.infer<typeof CollectionSharing>;
+export const Permission = z.enum(['viewer', 'editor']);
+export type Permission = z.infer<typeof Permission>;
+export const InvitePerson = z.object({
+  email: z.string().trim().toLowerCase().max(LIMITS.email).pipe(z.email()),
+  permission: Permission,
+});
+export const Collection = z.object({
+  hasInvites: z.boolean().optional(),
+  id: Uuid,
+  title: z.string(),
+  owner: z.boolean(),
+  ownerName: z.string(),
+  sharing: CollectionSharing,
+  allowCloning: z.boolean(),
+  boardCount: z.number().int(),
+  previewUrl: z.string().nullable().optional(),
+  inviteUrl: z.string().nullable(),
+});
+export type Collection = z.infer<typeof Collection>;
+export const CollectionTarget = z.object({
+  collectionId: Uuid.nullable(),
+  expectedSharing: CollectionSharing.default('private'),
+  expectedCloning: z.boolean().default(false),
+  expectedInvites: z.boolean().default(false),
+});
+export const CreateBoardBody = BoardTitleBody.extend(CollectionTarget.partial().shape);
 export const BoardRole = z.enum(['owner', 'participant']);
 export type BoardRole = z.infer<typeof BoardRole>;
 
+export const MemberQuery = PageQuery.extend({
+  q: z
+    .string()
+    .trim()
+    .refine(...textLimit(LIMITS.search))
+    .optional(),
+});
+export type MemberQuery = z.infer<typeof MemberQuery>;
+export const AccessMember = z.object({
+  id: Uuid,
+  name: z.string(),
+  joinedAt: z.string(),
+  email: z.string(),
+  permission: Permission,
+  pending: z.boolean(),
+  viaBoard: z.boolean(),
+  viaCollection: z.boolean(),
+});
+export type AccessMember = z.infer<typeof AccessMember>;
+
 export const Board = z.object({
+  sharing: CollectionSharing.optional(),
   id: Uuid,
   title: z.string(),
   role: BoardRole,
+  collection: z
+    .object({ id: Uuid, title: z.string(), shared: z.boolean().optional() })
+    .nullable()
+    .optional(),
+  collectionViewer: z.boolean().optional(),
   /** On the owner's dashboard; false for a quick board nobody has saved yet. */
   saved: z.boolean(),
   ownerName: z.string(),
@@ -102,6 +181,7 @@ export const Board = z.object({
   expiresAt: z.string().nullable(),
   /** Off: only the owner can draw; everyone else watches (a talk, a demo). */
   everyoneCanDraw: z.boolean(),
+  allowCloning: z.boolean(),
   activeSession: z
     .object({ id: Uuid, startedAt: z.string(), endsAt: z.string().nullable() })
     .nullable(),
@@ -116,7 +196,16 @@ export const QuickBoardBody = z.object({
   title: BoardTitle.optional(),
 });
 
-export const BoardSettingsBody = z.object({ everyoneCanDraw: z.boolean() });
+export const BoardSettingsBody = z
+  .object({
+    sharing: CollectionSharing.optional(),
+    everyoneCanDraw: z.boolean().optional(),
+    allowCloning: z.boolean().optional(),
+  })
+  .refine(
+    (s) =>
+      s.sharing !== undefined || s.everyoneCanDraw !== undefined || s.allowCloning !== undefined,
+  );
 
 export const JoinBoardBody = z.object({ token: z.string().min(8).max(200) });
 
@@ -254,7 +343,11 @@ export interface Presence {
 
 /* ------------------------------------------------------------------ PDF reader */
 
-export const DocumentName = z.string().trim().min(1).max(LIMITS.documentName);
+export const DocumentName = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(...textLimit(LIMITS.documentName));
 
 /** Start uploading a book: the API answers with where to put the bytes. */
 export const CreateBookBody = z.object({
@@ -307,6 +400,8 @@ export type SharedBook = z.infer<typeof SharedBook>;
 
 /** Something you opened lately, for the sidebar: a drawing board or a book. */
 export const RecentItem = z.object({
+  collectionId: Uuid.nullable().optional(),
+  allowCloning: z.boolean().optional(),
   kind: z.enum(['board', 'book']),
   id: Uuid,
   title: z.string(),
@@ -391,16 +486,23 @@ export interface ReaderPosition {
 
 /** Stateless messages the collab server sends to everyone on a board. */
 export type CollabEvent =
+  | { type: 'board.cloning'; allowCloning: boolean }
   | { type: 'session.started'; sessionId: string; startedAt: string; endsAt: string | null }
   | { type: 'session.ended'; sessionId: string }
   /** Sent only to the people it's about (one person, or everyone but the owner). */
   | { type: 'call.muted' }
+  | { type: 'board.permission'; canDraw: boolean }
   | { type: 'board.removed' }
   | { type: 'board.settings'; everyoneCanDraw: boolean };
 
 /** Redis channel for the owner's actions on people: the collab server delivers them. */
+export const SNAPSHOT_CHANNEL = 'mentroo:copy-snapshot';
 export const PEOPLE_CHANNEL = 'mentroo:people';
 export type PeopleSignal =
+  | { boardId: string; action: 'board-access'; userId?: string }
+  | { boardId: string; action: 'cloning'; allowCloning: boolean }
+  | { action: 'account-deleted'; userId: string }
+  | { action: 'collection'; collectionId: string; boardId?: string; userId?: string }
   | { boardId: string; action: 'mute'; userId: string | 'everyone' }
   | { boardId: string; action: 'remove'; userId: string }
   | { boardId: string; action: 'settings'; everyoneCanDraw: boolean }
@@ -450,3 +552,4 @@ export const b64 = {
     return out;
   },
 };
+export * from './portfolio';

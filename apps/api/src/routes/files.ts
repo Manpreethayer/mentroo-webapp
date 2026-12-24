@@ -53,10 +53,9 @@ export const fileRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const user = currentUser(req);
-      const { board, role } = await requireBoard(db, req.params.id, user.id);
+      const { canEdit } = await requireBoard(db, req.params.id, user.id);
       // View-only participants can't add anything to the board, images included.
-      if (role !== 'owner' && !board.everyoneCanDraw)
-        throw new HttpError(403, 'view_only', 'The board is view-only right now.');
+      if (!canEdit) throw new HttpError(403, 'view_only', 'The board is view-only right now.');
       const mime = (req.headers['content-type'] ?? '').split(';')[0] ?? '';
       if (!IMAGE_TYPES.has(mime))
         throw new HttpError(415, 'unsupported', 'Only images can be added.');

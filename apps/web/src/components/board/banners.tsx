@@ -1,6 +1,7 @@
 'use client';
 
 import type { Board } from '@mentroo/shared';
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import { Clock, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -14,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { api } from '@/lib/api';
 
 const loginFor = (boardId: string) => `/login?next=${encodeURIComponent(`/b/${boardId}`)}`;
@@ -28,8 +29,8 @@ export function GuestBanner({ expiresAt, boardId }: { expiresAt: string | null; 
     <div className="flex items-center justify-center gap-3 border-b bg-warning px-4 py-1.5 text-sm text-warning-foreground">
       <Clock className="size-4 shrink-0" />
       <span>
-        This board is deleted in {days} {days === 1 ? 'day' : 'days'}. Sign in free to keep it and
-        watch recordings.
+        This board is deleted in {days} {days === 1 ? 'day' : 'days'}. Sign in free to keep it
+        {FEATURES.recordings && ' and watch recordings'}.
       </span>
       <Button size="sm" onClick={() => router.push(loginFor(boardId))}>
         Keep it
@@ -63,13 +64,14 @@ export function ClaimBanner({
       }}
     >
       <span>Name this board</span>
-      <Input
+      <LimitedInput
+        limit={LIMITS.boardTitle}
         value={name}
-        onChange={(e) => setName(e.target.value)}
+        onValueChange={setName}
         placeholder="Person, group or project"
         aria-label="Board name"
-        maxLength={60}
-        className="h-7 w-44 bg-background"
+        wrapperClassName="w-44"
+        className="h-9 bg-background"
       />
       <Button type="submit" size="sm" disabled={!name.trim()}>
         Save to my boards

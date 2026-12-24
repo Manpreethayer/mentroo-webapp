@@ -4,6 +4,7 @@ import { ServiceWorker } from '@/components/service-worker';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { env } from '@/lib/env';
 import './globals.css';
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] });
@@ -17,17 +18,15 @@ const fraunces = Fraunces({
 
 export const metadata: Metadata = {
   // Share previews (WhatsApp, Slack…) need absolute image URLs.
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3100'),
+  metadataBase: new URL(env.appUrl),
   title: { default: 'Mentroo: explain anything, together', template: '%s · Mentroo' },
   description:
-    'The whiteboard with the call built in. Draw, talk and read PDFs together on one board, record it, and come back to it whenever you need. Free to start, no sign-up.',
+    'Draw, teach and share ideas on a live whiteboard. Start free without an account, then sign in to invite others with a link.',
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  // The board handles its own pinch-zoom.
-  maximumScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#fcfbf8' },
     { media: '(prefers-color-scheme: dark)', color: '#0e1416' },

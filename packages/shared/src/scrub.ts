@@ -15,7 +15,10 @@ interface Reportable {
     query_string?: unknown;
   };
   user?: { id?: string | number } & Record<string, unknown>;
-  breadcrumbs?: { data?: Record<string, unknown> }[];
+  breadcrumbs?: { message?: string; data?: Record<string, unknown> }[];
+  extra?: Record<string, unknown>;
+  message?: string;
+  exception?: { values?: { value?: string }[] };
 }
 
 /** A URL without its query and hash (where tokens and signatures live). */
@@ -25,6 +28,13 @@ export function withoutSecrets(url: string) {
 }
 
 export function scrubReport<T extends Reportable>(event: T): T {
+  // Raw exception text and console arguments can include database parameters,
+  // typed content or SMTP responses. Keep exception types and stack frames.
+  delete event.extra;
+  if (event.message) event.message = 'Application error';
+  for (const entry of event.exception?.values ?? []) {
+    if (entry.value) entry.value = 'Application error';
+  }
   if (event.request) {
     delete event.request.cookies;
     delete event.request.headers;
@@ -35,11 +45,14 @@ export function scrubReport<T extends Reportable>(event: T): T {
   // Only the id: no email, name or address.
   if (event.user) event.user = event.user.id === undefined ? {} : { id: event.user.id };
   for (const crumb of event.breadcrumbs ?? []) {
+    delete crumb.message;
     if (!crumb.data) continue;
+    const safe: Record<string, unknown> = {};
     for (const key of ['url', 'from', 'to'] as const) {
       const value = crumb.data[key];
-      if (typeof value === 'string') crumb.data[key] = withoutSecrets(value);
+      if (typeof value === 'string') safe[key] = withoutSecrets(value);
     }
+    crumb.data = safe;
   }
   return event;
 }

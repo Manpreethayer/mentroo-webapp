@@ -1,10 +1,11 @@
 'use client';
 
+import { FEATURES } from '@mentroo/shared/constants';
 import { CloudUpload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccount } from '@/components/app/app-shell';
-import { boardsChanged } from '@/components/app/sidebar';
+import { boardsChanged } from '@/components/app/board-events';
 import { Button } from '@/components/ui/button';
 import { moveAll } from '@/lib/local/move';
 import {
@@ -39,7 +40,7 @@ export function DeviceNotice() {
   useEffect(() => setDismissed(dismissedIds()), []);
   useEffect(() => {
     const load = () =>
-      void Promise.all([listBoards(), listBooks()]).then(
+      void Promise.all([listBoards(), FEATURES.books ? listBooks() : []]).then(
         ([boards, books]) => setItems({ boards, books }),
         () => setItems(null),
       );

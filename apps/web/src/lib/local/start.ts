@@ -1,10 +1,19 @@
+export type SketchPoint = [number, number];
+export interface SketchStroke {
+  ink: string;
+  marker: boolean;
+  points: SketchPoint[];
+}
+
 /**
  * Start a board on this device (no account, no server) and open it. Used by the landing page
  * and by guests who want a board of their own after joining someone else's.
  */
-export async function startDeviceBoard() {
+export async function startDeviceBoard(strokes?: SketchStroke[]) {
   const { createBoard } = await import('./store');
-  const board = await createBoard();
+  const board = strokes?.length
+    ? await (await import('./sketch')).createSketchBoard(strokes)
+    : await createBoard();
   window.location.assign(`/local/board?id=${board.id}`);
 }
 

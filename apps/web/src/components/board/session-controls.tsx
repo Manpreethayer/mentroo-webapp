@@ -1,6 +1,7 @@
 'use client';
 
 import type { Board } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import { Circle, Mic, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -61,7 +62,7 @@ export function SessionControls({
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          Record the board, and the call’s sound, to watch again later
+          Record the board{FEATURES.audioCalls && ' and the call’s sound'} to watch again later
         </TooltipContent>
       </Tooltip>
     );
@@ -91,11 +92,13 @@ export function SessionControls({
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-64">
-          {isOwner
-            ? recording
-              ? 'Recording the board and the call audio. Everyone on the board can see that it’s on.'
-              : 'Recording the board. Join the call to record audio too.'
-            : 'The board is being recorded, and the call’s sound while the host is on the call. Everyone on this board can watch it later.'}
+          {!FEATURES.audioCalls
+            ? 'Everyone on this board can watch the drawing later.'
+            : isOwner
+              ? recording
+                ? 'Recording the board and the call audio. Everyone on the board can see that it’s on.'
+                : 'Recording the board. Join the call to record audio too.'
+              : 'The board is being recorded, and the call’s sound while the host is on the call. Everyone on this board can watch it later.'}
         </TooltipContent>
       </Tooltip>
       {isOwner ? (

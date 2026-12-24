@@ -45,6 +45,13 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
 
+      - name: Require hosted QA and legal sign-off for this production revision
+        if: inputs.environment == 'prod'
+        env:
+          APPROVED_SHA: ${{ vars.LAUNCH_APPROVED_SHA }}
+        run: |
+          [[ "$APPROVED_SHA" == "$SHA" ]] || { echo "::error::Complete the hosted checklist and set LAUNCH_APPROVED_SHA on prod to this full SHA"; exit 1; }
+
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -87,6 +94,41 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter @mentroo/db...
+
+      - name: Verify hosted task settings before migrations
+        env:
+          TASK_FAMILY_API: ${{ vars.TASK_FAMILY_API }}
+          TASK_FAMILY_COLLAB: ${{ vars.TASK_FAMILY_COLLAB }}
+          TARGET: ${{ inputs.environment }}
+          WEB_URL: ${{ vars.WEB_URL }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+        run: |
+          set -euo pipefail
+          for svc in api collab; do
+            family="TASK_FAMILY_${svc^^}"
+            aws ecs describe-task-definition --task-definition "${!family}" --query taskDefinition \
+              --output json > "$RUNNER_TEMP/base-$svc.json"
+            jq -e --arg svc "$svc" -f scripts/check-task.jq "$RUNNER_TEMP/base-$svc.json" >/dev/null \
+              || { echo "::error::Check $svc settings and apply the matching infrastructure revision"; exit 1; }
+          done
+
+      - name: Build web before changing the database
+        run: |
+          pnpm dlx vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          pnpm dlx vercel@latest build --prod --token="$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          # Error reports name the commit they came from; with a token, the build uploads its
+          # source maps to Sentry (and deletes them either way, so they're never public).
+          MENTROO_DEPLOY_ENV: ${{ inputs.environment }}
+          NEXT_PUBLIC_MENTROO_FEATURES: ""
+          NEXT_PUBLIC_RELEASE: ${{ inputs.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+
       - run: pnpm db:migrate
         env:
           DATABASE_MIGRATION_URL: ${{ secrets.DATABASE_MIGRATION_URL }}
@@ -104,50 +146,60 @@ jobs:
         run: |
           set -euo pipefail
           deploy() {
-            local svc="$1" family="$2" repo="$3"
+            local svc="$1" repo="$2"
             local image="${{ vars.ECR_REGISTRY }}/${repo}:${SHA}"
-            aws ecs describe-task-definition --task-definition "$family" --query taskDefinition \
-              | jq --arg img "$image" --arg sha "$SHA" '
+            jq --arg img "$image" --arg sha "$SHA" '
                   .containerDefinitions[0].image = $img
                   | .containerDefinitions[0].environment =
                       ([.containerDefinitions[0].environment[] | select(.name != "SERVICE_VERSION")]
                        + [{name: "SERVICE_VERSION", value: $sha}])
                   | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
-                        .compatibilities, .registeredAt, .registeredBy)' > "td-$svc.json"
+                        .compatibilities, .registeredAt, .registeredBy)' < "$RUNNER_TEMP/base-$svc.json" > "$RUNNER_TEMP/td-$svc.json"
             local arn
-            arn=$(aws ecs register-task-definition --cli-input-json "file://td-$svc.json" \
+            arn=$(aws ecs register-task-definition --cli-input-json "file://$RUNNER_TEMP/td-$svc.json" \
               --query taskDefinition.taskDefinitionArn --output text)
+            echo "$arn" > "$RUNNER_TEMP/arn-$svc"
             aws ecs update-service --cluster "${{ vars.ECS_CLUSTER }}" --service "$svc" \
               --task-definition "$arn" > /dev/null
             echo "deploying $svc → $arn"
           }
-          deploy api    "${{ vars.TASK_FAMILY_API }}"    "${{ vars.ECR_REPO_API }}"
-          deploy collab "${{ vars.TASK_FAMILY_COLLAB }}" "${{ vars.ECR_REPO_COLLAB }}"
+          deploy api   "${{ vars.ECR_REPO_API }}"
+          deploy collab "${{ vars.ECR_REPO_COLLAB }}"
           aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services api collab
 
-      - name: Deploy web
+      # ECS can also become stable by rolling back. Verify both the active revision
+      # and the public endpoint before exposing a client that needs the new API.
+      - name: Verify backend rollout
         run: |
-          pnpm dlx vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-          pnpm dlx vercel@latest build --prod --token="$VERCEL_TOKEN"
-          pnpm dlx vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+          set -euo pipefail
+          for svc in api collab; do
+            active=$(aws ecs describe-services --cluster "${{ vars.ECS_CLUSTER }}" --services "$svc" \
+              --query 'services[0].taskDefinition' --output text)
+            [[ "$active" == "$(cat "$RUNNER_TEMP/arn-$svc")" ]] \
+              || { echo "::error::$svc rolled back or was superseded"; exit 1; }
+          done
+          for url in "${{ vars.API_URL }}/readyz" "${{ vars.COLLAB_HTTP_URL }}/readyz"; do
+            curl -fsS --max-time 15 --retry 8 --retry-delay 5 --retry-all-errors "$url" \
+              | jq -e --arg sha "$SHA" '.ok == true and .version == $sha' >/dev/null \
+              || { echo "::error::$url is not ready on $SHA"; exit 1; }
+          done
+
+      - name: Publish verified web build
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-          # Error reports name the commit they came from; with a token, the build uploads its
-          # source maps to Sentry (and deletes them either way, so they're never public).
-          NEXT_PUBLIC_RELEASE: ${{ inputs.sha }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        run: pnpm dlx vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
 
-      - name: Smoke test (services report the deployed SHA)
+      - name: Verify public web revision
         run: |
           set -euo pipefail
-          for url in "${{ vars.API_URL }}/readyz" "${{ vars.COLLAB_HTTP_URL }}/readyz"; do
-            body=$(curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$url")
-            echo "$url → $body"
-            echo "$body" | grep -q "\"version\":\"$SHA\"" \
-              || { echo "::error::$url is not running $SHA"; exit 1; }
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 15 -D "$RUNNER_TEMP/web.headers" -o /dev/null "${{ vars.WEB_URL }}/" \
+              && tr -d '\r' < "$RUNNER_TEMP/web.headers" | grep -Fixq "x-mentroo-release: $SHA"; then
+              exit 0
+            fi
+            sleep 5
           done
-          curl -fsS --retry 5 --retry-delay 5 -o /dev/null "${{ vars.WEB_URL }}"
+          echo "::error::Web domain did not serve $SHA"
+          exit 1

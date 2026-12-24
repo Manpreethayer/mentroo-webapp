@@ -1,6 +1,7 @@
 'use client';
 
 import { type Flashcard, NOTEBOOK } from '@mentroo/shared';
+import { fitsText, LIMITS } from '@mentroo/shared/constants';
 import { Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type * as Y from 'yjs';
@@ -13,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { LimitedTextarea } from '@/components/ui/limited-input';
 import { type Grade, isDue, schedule, whenDue } from '@/lib/flashcards';
 import { cn } from '@/lib/utils';
 import { useYMap } from './use-ymap';
@@ -68,9 +70,12 @@ export function CardEditor({
     setFront(draft?.front ?? '');
     setBack(draft?.back ?? '');
   }, [draft]);
+  const tooLong =
+    !fitsText(front, LIMITS.flashcardQuestion) || !fitsText(back, LIMITS.flashcardAnswer);
+  const canSave = !tooLong && !!front.trim() && !!back.trim();
   return (
     <Dialog open={Boolean(draft)} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <form
           className="grid gap-4"
           // Ctrl/⌘+Enter saves from either box.
@@ -82,7 +87,7 @@ export function CardEditor({
           }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!draft || !front.trim() || !back.trim()) return;
+            if (!draft || !canSave) return;
             onSave({ ...draft, front, back });
             onClose();
           }}
@@ -93,35 +98,44 @@ export function CardEditor({
               Only you see your flashcards. They come back when it’s time to go over them again.
             </DialogDescription>
           </DialogHeader>
-          <label className="grid gap-1.5 text-sm">
+          <label htmlFor="flashcard-Question" className="grid gap-1.5 text-sm">
             <span className="font-medium">Question</span>
-            <textarea
+            <LimitedTextarea
+              counterAbove
+              id="flashcard-Question"
+              limit={LIMITS.flashcardQuestion}
               autoFocus
               required
               rows={2}
-              maxLength={500}
               value={front}
-              onChange={(e) => setFront(e.target.value)}
+              onValueChange={setFront}
               placeholder="What do plants release as a by-product?"
-              className="resize-y rounded-md border bg-background px-2.5 py-2 outline-none focus:ring-2 focus:ring-ring"
+              className="max-h-[30dvh] resize-y rounded-md border bg-background px-2.5 py-2 outline-none focus:ring-2 focus:ring-ring"
             />
           </label>
-          <label className="grid gap-1.5 text-sm">
+          <label htmlFor="flashcard-Answer" className="grid gap-1.5 text-sm">
             <span className="font-medium">Answer</span>
-            <textarea
+            <LimitedTextarea
+              counterAbove
+              id="flashcard-Answer"
+              limit={LIMITS.flashcardAnswer}
               required
               rows={4}
-              maxLength={2000}
               value={back}
-              onChange={(e) => setBack(e.target.value)}
-              className="resize-y rounded-md border bg-background px-2.5 py-2 outline-none focus:ring-2 focus:ring-ring"
+              onValueChange={setBack}
+              className="max-h-[30dvh] resize-y rounded-md border bg-background px-2.5 py-2 outline-none focus:ring-2 focus:ring-ring"
             />
           </label>
+          {tooLong && (
+            <p className="text-sm text-device" role="status">
+              Shorten fields marked “over” before saving this card.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!front.trim() || !back.trim()}>
+            <Button type="submit" disabled={!canSave}>
               Save card{' '}
               <kbd className="ml-1 hidden font-sans text-[11px] opacity-70 sm:inline">⌘↵</kbd>
             </Button>

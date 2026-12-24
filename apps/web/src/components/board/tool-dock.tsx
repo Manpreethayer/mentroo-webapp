@@ -1,5 +1,9 @@
 'use client';
 
+// Excalidraw normally lazy-loads these two modules on first image insertion.
+// Keep them with the board so a first photo can be resized even after going offline.
+import 'image-blob-reduce';
+import 'pica';
 import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
@@ -37,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { inkCursor } from '@/lib/ink-cursor';
 import { cn } from '@/lib/utils';
 import { EraserArt, MarkerArt, PenArt } from './pens';
 
@@ -129,15 +134,60 @@ export function ToolDock({
 }) {
   const device = useDevice();
   const mobile = device.editor.isMobile;
+  const [helpOpen, setHelpOpen] = useState(false);
+  // Help normally focuses a link in the hidden external resources row.
+  // Focus the scrollable guide instead so Escape and keyboard scrolling work.
+  useEffect(() => {
+    if (!helpOpen) return;
+    const controller = new AbortController();
+    const frame = requestAnimationFrame(() => {
+      const dialog = document.querySelector<HTMLElement>('.excalidraw-modal-container .HelpDialog');
+      const guide = dialog?.querySelector<HTMLElement>('.Modal__content');
+      if (!dialog || !guide) return;
+      const title = dialog.querySelector('.Dialog__title');
+      if (title?.id) dialog.setAttribute('aria-labelledby', title.id);
+      guide.focus({ preventScroll: true });
+      // The only remaining tab stop besides the guide is the mobile close button.
+      dialog.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.key !== 'Tab') return;
+          event.preventDefault();
+          const close = dialog.querySelector<HTMLElement>('.Dialog__close');
+          (close && document.activeElement !== close ? close : guide).focus();
+        },
+        { signal: controller.signal },
+      );
+    });
+    return () => {
+      controller.abort();
+      cancelAnimationFrame(frame);
+    };
+  }, [helpOpen]);
+  // Excalidraw measures its editor in a ResizeObserver after the viewport changes.
+  // If those two updates fall in different frames the toolbar can keep its old layout.
+  useEffect(() => {
+    if (!excalidraw || mobile === device.viewport.isMobile) return;
+    const frame = requestAnimationFrame(() => excalidraw.refresh());
+    return () => cancelAnimationFrame(frame);
+  }, [excalidraw, mobile, device.viewport.isMobile]);
   const [tool, setTool] = useState<ToolType>('selection');
   const [pen, setPen] = useState<PenKind>('pen');
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [color, setColor] = useState('#1e1e1e');
+  useEffect(() => {
+    if (!canDraw || tool !== 'freedraw') return;
+    const root = document.querySelector<HTMLElement>('.board-canvas');
+    if (!root) return;
+    root.style.setProperty('--ink-cursor', inkCursor(color, pen === 'marker'));
+    return () => {
+      root.style.removeProperty('--ink-cursor');
+    };
+  }, [canDraw, tool, color, pen]);
   const [shape, setShape] = useState(SHAPES[0] as (typeof SHAPES)[number]);
   const [locked, setLocked] = useState(false);
-  // The style panel: a drawer on the left edge with a pull tab (StyleToggle, globals.css). It
-  // opens whenever you pick a tool or select something new; closing it only hides it for now.
-  const [styleOpen, setStyleOpen] = useState(true);
-  const lastSelection = useRef('');
+  // The drawer stays closed until requested. Respect that choice across tool changes.
+  const [styleOpen, setStyleOpen] = useState(false);
   /** Something to style right now: a selection, or a tool that draws with a style. */
   const [stylable, setStylable] = useState(false);
   useEffect(() => {
@@ -181,16 +231,10 @@ export function ToolDock({
   useEffect(() => {
     if (!excalidraw) return;
     return excalidraw.onChange((_elements, appState) => {
+      setHelpOpen(appState.openDialog?.name === 'help');
       const t = appState.activeTool.type;
       const prev = lastTool.current;
       lastTool.current = t;
-      const selection = Object.keys(appState.selectedElementIds).sort().join();
-      if (
-        (prev !== t && !UNSTYLED.includes(t)) ||
-        (selection && selection !== lastSelection.current)
-      )
-        setStyleOpen(true);
-      lastSelection.current = selection;
       // Tools also change from the keyboard (P, R, T…). Keep each tool's look either way: the
       // marker's thick, see-through ink must not carry over to the next rectangle.
       if (prev !== t && !fromDock.current) {
@@ -224,11 +268,14 @@ export function ToolDock({
       if (kind) applyLook(kind);
       else if (excalidraw.getAppState().activeTool.type === 'freedraw') applyLook('other');
       fromDock.current = true;
-      excalidraw.setActiveTool({ type: next } as Parameters<typeof excalidraw.setActiveTool>[0]);
+      // Touch devices have no hover preview to position a pending image.
+      if (next === 'image')
+        excalidraw.setActiveTool({ type: 'image', insertOnCanvasDirectly: mobile });
+      else
+        excalidraw.setActiveTool({ type: next } as Parameters<typeof excalidraw.setActiveTool>[0]);
       if (kind) setPen(kind);
-      if (!UNSTYLED.includes(next)) setStyleOpen(true);
     },
-    [excalidraw, applyLook],
+    [excalidraw, applyLook, mobile],
   );
 
   /**
@@ -307,7 +354,11 @@ export function ToolDock({
   const inkless = INKLESS.includes(tool);
 
   const shapeList = (
-    <DropdownMenuContent side="top" align="center" className="min-w-44">
+    <DropdownMenuContent
+      side="top"
+      align="center"
+      className="min-w-44 pointer-coarse:[&_[role=menuitem]]:min-h-11"
+    >
       {SHAPES.map((s) => (
         <DropdownMenuItem key={s.type} onSelect={() => choose(s.type)}>
           <s.icon /> {s.label}
@@ -349,9 +400,11 @@ export function ToolDock({
           own palette button). */}
       {!mobile && stylable && <StyleToggle open={styleOpen} onToggle={toggleStyle} />}
       <Dock mobile={mobile}>
-        <ToolButton label="Tool lock" keyHint="Q" active={locked} onClick={toggleLock}>
-          {locked ? <Lock /> : <LockOpen />}
-        </ToolButton>
+        {!mobile && (
+          <ToolButton label="Tool lock" keyHint="Q" active={locked} onClick={toggleLock}>
+            {locked ? <Lock /> : <LockOpen />}
+          </ToolButton>
+        )}
         {!mobile && <Divider />}
         <ToolButton
           label="Select"
@@ -373,14 +426,11 @@ export function ToolDock({
           </ToolButton>
         )}
 
-        <Divider />
+        {!mobile && <Divider />}
 
         {/* The pens: they stand in the dock, and the one in use rises. */}
         <div
-          className={cn(
-            'flex items-end self-stretch',
-            mobile ? 'h-12 gap-1 px-0.5' : 'h-14 gap-1.5 px-1',
-          )}
+          className={cn('flex items-end self-stretch', mobile ? 'h-14' : 'h-14 gap-1 px-1')}
           style={{ clipPath: 'inset(-48px -6px 0 -6px)' }}
         >
           <PenButton
@@ -411,7 +461,7 @@ export function ToolDock({
           </PenButton>
         </div>
 
-        <Divider />
+        {!mobile && <Divider />}
 
         {mobile ? (
           // On phones a 16px chevron is too small for a finger: the shape opens the list itself.
@@ -420,6 +470,7 @@ export function ToolDock({
               <button
                 type="button"
                 aria-label={`Shapes: ${shape.label}`}
+                aria-pressed={shapeActive}
                 className={cn(
                   toolClass(shapeActive),
                   'aria-expanded:bg-accent aria-expanded:text-foreground',
@@ -451,7 +502,8 @@ export function ToolDock({
                       aria-label="More shapes"
                       className={cn(
                         'inline-flex h-9 w-4 items-center justify-center rounded-r-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
-                        shapeActive && 'bg-secondary text-secondary-foreground hover:bg-secondary',
+                        shapeActive &&
+                          'bg-brand-fill text-brand-fill-foreground hover:bg-brand-fill',
                       )}
                     >
                       <ChevronUp className="size-3" />
@@ -472,14 +524,16 @@ export function ToolDock({
         >
           <Type />
         </ToolButton>
-        <ToolButton
-          label="Laser pointer"
-          keyHint="K"
-          active={tool === 'laser'}
-          onClick={() => choose('laser')}
-        >
-          <LaserIcon on={tool === 'laser'} />
-        </ToolButton>
+        {!mobile && (
+          <ToolButton
+            label="Laser pointer"
+            keyHint="K"
+            active={tool === 'laser'}
+            onClick={() => choose('laser')}
+          >
+            <LaserIcon on={tool === 'laser'} />
+          </ToolButton>
+        )}
         {!mobile && (
           <ToolButton
             label="Image"
@@ -491,7 +545,7 @@ export function ToolDock({
           </ToolButton>
         )}
         {/* Excalidraw turns this on by itself the first time a stylus touches the board. */}
-        {pen2.detected && (
+        {!mobile && pen2.detected && (
           <ToolButton
             label={pen2.only ? 'Stylus only: fingers pan' : 'Stylus and fingers draw'}
             active={pen2.only}
@@ -508,11 +562,23 @@ export function ToolDock({
                   type="button"
                   aria-label="More tools"
                   className={cn(
-                    toolClass(tool === 'embeddable'),
+                    toolClass(
+                      tool === 'embeddable' ||
+                        (mobile &&
+                          (tool === 'laser' || tool === 'hand' || tool === 'image' || locked)),
+                    ),
                     'aria-expanded:bg-accent aria-expanded:text-foreground',
                   )}
                 >
-                  <Ellipsis />
+                  {mobile && tool === 'laser' ? (
+                    <LaserIcon on />
+                  ) : mobile && tool === 'hand' ? (
+                    <Hand />
+                  ) : mobile && locked ? (
+                    <Lock />
+                  ) : (
+                    <Ellipsis />
+                  )}
                 </button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
@@ -521,7 +587,7 @@ export function ToolDock({
           <DropdownMenuContent
             side="top"
             align="center"
-            className="w-64"
+            className="w-64 pointer-coarse:[&_[role^=menuitem]]:min-h-11"
             // The menu holds focus until it has fully closed, so the Mermaid dialog opens then.
             onCloseAutoFocus={(e) => {
               if (!mermaidNext.current) return;
@@ -530,6 +596,23 @@ export function ToolDock({
               openMermaid();
             }}
           >
+            {mobile && (
+              <>
+                <DropdownMenuItem onSelect={() => choose('hand')}>
+                  <Hand /> Pan board
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => choose('laser')}>
+                  <LaserIcon on={tool === 'laser'} /> Laser pointer
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => choose('image')}>
+                  <ImagePlus /> Add image
+                </DropdownMenuItem>
+                <DropdownMenuCheckboxItem checked={locked} onCheckedChange={toggleLock}>
+                  Keep tool selected
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem onSelect={() => choose('embeddable')}>
               <Globe /> Embed
               <span className="ml-auto text-muted-foreground text-xs">YouTube, Figma…</span>
@@ -553,14 +636,15 @@ export function ToolDock({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <Divider />
+        {!mobile && <Divider />}
 
         {/* Colours: a few one tap away, the rest in a palette. */}
         <div
           inert={inkless}
           aria-disabled={inkless || undefined}
           className={cn(
-            'flex items-center gap-1.5 px-1 transition-opacity',
+            'flex items-center transition-opacity',
+            !mobile && 'gap-2 px-1',
             inkless && 'opacity-30 grayscale',
           )}
         >
@@ -573,13 +657,13 @@ export function ToolDock({
                 aria-pressed={color === c}
                 onClick={() => pick(c)}
                 className={cn(
-                  'size-6 shrink-0 rounded-full ring-offset-2 ring-offset-card transition-transform hover:scale-110',
+                  'size-6 shrink-0 cursor-pointer rounded-full ring-offset-2 ring-offset-card transition-transform hover:scale-110',
                   color === c ? 'ring-2 ring-primary' : 'ring-1 ring-border',
                 )}
                 style={swatchStyle(c)}
               />
             ))}
-          <DropdownMenu>
+          <DropdownMenu open={paletteOpen} onOpenChange={setPaletteOpen}>
             <Tooltip>
               <TooltipTrigger asChild>
                 <DropdownMenuTrigger asChild>
@@ -587,14 +671,21 @@ export function ToolDock({
                     <button
                       type="button"
                       aria-label="More colours"
-                      className="size-6 shrink-0 rounded-full ring-2 ring-primary ring-offset-2 ring-offset-card"
-                      style={swatchStyle(color)}
-                    />
+                      className={cn(
+                        'inline-grid shrink-0 cursor-pointer place-items-center rounded-xl',
+                        mobile ? 'size-[var(--tool-size)]' : 'size-8',
+                      )}
+                    >
+                      <span
+                        className="size-5 rounded-full ring-2 ring-primary ring-offset-2 ring-offset-card"
+                        style={swatchStyle(color)}
+                      />
+                    </button>
                   ) : (
                     <button
                       type="button"
                       aria-label="More colours"
-                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-[conic-gradient(#e03131,#f08c00,#2f9e44,#1971c2,#9c36b5,#e03131)] text-white"
+                      className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[conic-gradient(#e03131,#f08c00,#2f9e44,#1971c2,#9c36b5,#e03131)] text-white"
                     >
                       <Plus className="size-3.5 drop-shadow" />
                     </button>
@@ -603,16 +694,20 @@ export function ToolDock({
               </TooltipTrigger>
               <TooltipContent>More colours</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent side="top" align="end" className="w-52 p-3">
-              <div className="grid grid-cols-5 gap-2">
+            <DropdownMenuContent side="top" align="end" className="w-60 p-3">
+              <div className="grid grid-cols-5 gap-2.5">
                 {PALETTE.map((c) => (
                   <button
                     key={c}
                     type="button"
                     aria-label={`Colour ${c}`}
-                    onClick={() => pick(c)}
+                    aria-pressed={color === c}
+                    onClick={() => {
+                      pick(c);
+                      setPaletteOpen(false);
+                    }}
                     className={cn(
-                      'size-7 rounded-full ring-offset-2 ring-offset-popover transition-transform hover:scale-110',
+                      'size-8 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-transform hover:scale-110',
                       color === c ? 'ring-2 ring-primary' : 'ring-1 ring-border',
                     )}
                     style={swatchStyle(c)}
@@ -638,7 +733,7 @@ export function ToolDock({
 
 function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  // Below ~1180px of board the dock would cover Excalidraw's undo/redo (bottom left). The
+  // Leave room for zoom and undo/redo (bottom left) on either side of the centred dock. The
   // board's width, not the window's: the reader beside it can make it narrow.
   const [wide, setWide] = useState(true);
   // Tell the page where the dock is, so the style panel and the call stay clear of it.
@@ -654,7 +749,7 @@ function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode
       root.style.setProperty('--board-top', `${Math.round(board)}px`);
       root.style.setProperty('--dock-left', `${Math.round(r.left)}px`);
       root.style.setProperty('--dock-right', `${Math.round(window.innerWidth - r.right)}px`);
-      setWide((el.offsetParent?.clientWidth ?? window.innerWidth) >= 1180);
+      setWide((el.offsetParent?.clientWidth ?? window.innerWidth) >= r.width + 490);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -672,13 +767,14 @@ function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode
       ref={ref}
       role="toolbar"
       aria-label="Drawing tools"
+      data-drawing-dock=""
       className={cn(
-        '-translate-x-1/2 pointer-events-auto absolute left-1/2 z-10 flex items-center rounded-2xl border bg-card px-1.5 shadow-lg',
+        '-translate-x-1/2 pointer-events-auto absolute left-1/2 z-10 flex h-14 items-center rounded-[1.2rem] border bg-card px-1.5 shadow-[0_2px_0_var(--border),0_8px_20px_-5px_#15181e30]',
         mobile
-          ? // Tool buttons a little smaller on phones, so the whole dock fits a 375px screen.
-            'bottom-16 h-12 max-w-[calc(100vw-1rem)] gap-0.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&>button]:size-8'
+          ? // Eight stable targets. Switching tools never pushes colours out of reach.
+            'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] [--tool-size:clamp(2rem,calc((100vw-2rem)/8),2.75rem)] [&>button]:size-[var(--tool-size)]'
           : // On a narrow board it sits just above the undo/redo row.
-            cn('h-14 gap-1', wide ? 'bottom-3' : 'bottom-16'),
+            cn('gap-1', wide ? 'bottom-3' : 'bottom-16'),
       )}
     >
       {children}
@@ -688,8 +784,9 @@ function Dock({ mobile, children }: { mobile: boolean; children: React.ReactNode
 
 const toolClass = (active: boolean) =>
   cn(
-    'relative inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[18px]',
-    active && 'bg-secondary text-secondary-foreground hover:bg-secondary',
+    'relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring [&_svg]:size-[18px]',
+    active &&
+      'bg-brand-fill text-brand-fill-foreground shadow-[inset_0_-2px_0_#0001] hover:bg-brand-fill hover:text-brand-fill-foreground',
   );
 
 function ToolButton({
@@ -752,12 +849,20 @@ function PenButton({
           aria-pressed={active}
           onClick={onClick}
           className={cn(
-            'shrink-0 transition-transform duration-200 ease-out hover:-translate-y-1.5 focus-visible:outline-2 focus-visible:outline-ring',
-            mobile ? 'h-14 w-6' : 'h-[4.5rem] w-8',
-            active ? '-translate-y-1 drop-shadow-md hover:-translate-y-1' : 'translate-y-3',
+            'group/pen shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring',
+            'mb-2 h-10 rounded-xl transition-colors hover:bg-accent',
+            active && 'bg-brand-fill shadow-[inset_0_-2px_0_#0001] hover:bg-brand-fill',
+            mobile ? 'w-[var(--tool-size)]' : 'w-10',
           )}
         >
-          {children}
+          <span
+            className={cn(
+              'mx-auto block h-16 w-7 drop-shadow-sm transition-transform duration-200 ease-out motion-reduce:transition-none',
+              active ? '-translate-y-5' : '-translate-y-1 group-hover/pen:-translate-y-2.5',
+            )}
+          >
+            {children}
+          </span>
         </button>
       </TooltipTrigger>
       <TooltipContent>

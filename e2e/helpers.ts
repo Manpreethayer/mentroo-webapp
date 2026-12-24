@@ -24,13 +24,37 @@ async function codeFor(email: string): Promise<string> {
   throw new Error(`no sign-in code arrived for ${email}`);
 }
 
+export async function invitationFor(email: string, role: 'Viewer' | 'Editor') {
+  const query = encodeURIComponent(`to:${email} subject:shared`);
+  const result = await fetch(`${MAILPIT}/api/v1/search?query=${query}&limit=1`).then(
+    (r) => r.json() as Promise<{ messages: { ID: string }[] }>,
+  );
+  const id = result.messages[0]?.ID;
+  if (!id) throw new Error('No invitation in the local test inbox');
+  const mail = await fetch(`${MAILPIT}/api/v1/message/${id}`).then(
+    (r) => r.json() as Promise<{ Text: string; HTML: string }>,
+  );
+  const url = new URL(mail.Text.trim().split(/\s+/).at(-1) ?? '');
+  expect(mail.HTML).toContain(`href="${url.href}"`);
+  expect(mail.HTML).toContain(`${role} access`);
+  expect(mail.HTML).toContain('Mentroo');
+  return url;
+}
+
 /** Signs a page in with a fresh account, through the real email-code flow. */
 export async function signIn(page: Page, email = `e2e-${randomUUID().slice(0, 8)}@example.com`) {
   await page.goto('/login');
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Email').press('Enter');
+  const submit = page.getByRole('button', { name: 'Email me a code' });
+  // WebKit can replace the input on hydration. Retry filling only, never the submission.
+  await expect(async () => {
+    await page.getByLabel('Email').fill(email);
+    await page.getByRole('checkbox', { name: /18 or older/ }).check();
+    await expect(submit).toBeEnabled({ timeout: 1000 });
+  }).toPass({ timeout: 15000 });
+  await submit.click();
   const otp = page.getByLabel('6-digit code');
-  await expect(otp).toBeVisible();
+  // Allow time for the verification widget on slower devices.
+  await expect(otp).toBeVisible({ timeout: 35_000 });
   const code = await codeFor(email);
   await otp.click();
   await page.keyboard.type(code);
@@ -85,8 +109,10 @@ export function shapes(page: Page) {
 export async function boardReady(page: Page) {
   // The dev server's "N" badge sits over the bottom-right corner (the call bar's Leave button).
   // It only exists in development, so tests hide it rather than click around it.
-  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
+  // Creating a device board triggers a full navigation. Wait for the destination
+  // before adding styles so we never inject them into the outgoing dashboard.
   await expect(page.locator('.excalidraw canvas').first()).toBeVisible();
+  await page.addStyleTag({ content: 'nextjs-portal { display: none !important; }' });
   await expect
     .poll(() => page.evaluate(() => Boolean((window as { h?: { app?: unknown } }).h?.app)))
     .toBe(true);
@@ -115,4 +141,67 @@ endstream endobj
 trailer<</Root 1 0 R>>
 %%EOF`;
   return { name: `${title}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from(text) };
+}
+
+// Supply a real PNG to the editor without an OS file-picker dialog.
+export async function insertImage(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'showOpenFilePicker', {
+      configurable: true,
+      value: async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 240;
+        canvas.height = 140;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        ctx.fillStyle = '#ff0000';
+        ctx.fillRect(0, 0, 240, 140);
+        const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+        if (!png) throw new Error('PNG unavailable');
+        const name = 'lesson.png';
+        return [
+          { kind: 'file', name, getFile: async () => new File([png], name, { type: 'image/png' }) },
+        ];
+      },
+    });
+  });
+  await page.getByRole('button', { name: 'Image', exact: true }).click();
+  await page.waitForTimeout(450);
+  await page.mouse.click(600, 360);
+  await page.keyboard.press('Escape');
+  await expectImage(page);
+}
+
+// Check rendered pixels. A persisted image element alone can still be an empty placeholder.
+export async function expectImage(page: Page) {
+  const canvas = page.locator('.excalidraw__canvas.static').first();
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(() =>
+      canvas.evaluate((el: HTMLCanvasElement) => {
+        const pixels = el.getContext('2d')?.getImageData(0, 0, el.width, el.height).data;
+        if (!pixels) return 0;
+        let red = 0;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 225 && pixels[i + 1] < 35 && pixels[i + 2] < 35 && pixels[i + 3] > 200)
+            red++;
+        return red;
+      }),
+    )
+    .toBeGreaterThan(5000);
+}
+
+// Excalidraw exposes window.h only in development. Check the actual rendered
+// drawing layer in a release build, excluding selection and cursor overlays.
+export async function hasInk(page: Page) {
+  return page
+    .locator('canvas.excalidraw__canvas.static')
+    .first()
+    .evaluate((canvas: HTMLCanvasElement) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx || canvas.width === 0 || canvas.height === 0) return false;
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const colors = new Uint32Array(pixels.buffer);
+      return colors.some((pixel) => pixel !== colors[0]);
+    });
 }

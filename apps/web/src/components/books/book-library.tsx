@@ -1,6 +1,7 @@
 'use client';
 
 import { type Book, LIMITS, type SharedBook } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import {
   BookOpen,
   CloudUpload,
@@ -35,7 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
@@ -90,7 +91,7 @@ export function BookLibrary() {
     });
   }, [signedIn]);
   useEffect(() => {
-    if (signedIn) api.books.shared().then(setShared, () => setShared([]));
+    if (FEATURES.readingRooms && signedIn) api.books.shared().then(setShared, () => setShared([]));
     void loadAccount();
     const loadDevice = () => void listBooks().then(setDeviceBooks, () => setDeviceBooks([]));
     loadDevice();
@@ -189,16 +190,18 @@ export function BookLibrary() {
         <div className="mr-auto">
           <h1 className="font-heading font-medium text-3xl tracking-tight">Library</h1>
           <p className="mt-1 text-muted-foreground">
-            Your PDFs: textbooks, notes, papers. Read alone with your notes and flashcards, or
-            together with others.
+            Read PDFs{FEATURES.privateNotes && ' with your own highlights and notes'}
+            {FEATURES.flashcards && ', and review flashcards'}.
+            {FEATURES.readingRooms && ' Invite others to read together.'}
           </p>
         </div>
         {entries.length > 6 && (
-          <Input
+          <LimitedInput
+            limit={LIMITS.search}
             placeholder="Find a PDF"
             aria-label="Find a PDF"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onValueChange={setFilter}
             className="w-48"
           />
         )}
@@ -259,9 +262,11 @@ export function BookLibrary() {
                           <BookOpen /> Read
                         </Link>
                       </DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => void together.open(e.id)}>
-                        <Users /> Read together
-                      </DropdownMenuItem>
+                      {FEATURES.readingRooms && (
+                        <DropdownMenuItem onSelect={() => void together.open(e.id)}>
+                          <Users /> Read together
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onSelect={() => setRenaming(e)}>
                         <Pencil /> Rename
                       </DropdownMenuItem>
@@ -311,7 +316,7 @@ export function BookLibrary() {
         </ul>
       )}
 
-      {shared.length > 0 && (
+      {FEATURES.readingRooms && shared.length > 0 && (
         <section className="mt-12">
           <h2 className="mb-1 font-heading font-medium text-xl tracking-tight">Shared with me</h2>
           <p className="mb-5 text-muted-foreground text-sm">
@@ -365,8 +370,8 @@ export function BookLibrary() {
             <AlertDialogTitle>Delete “{deleting?.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleting?.place === 'device'
-                ? 'The PDF and your notes, highlights and flashcards on it are erased from this device. This can’t be undone.'
-                : 'It’s removed from your library and from any board you brought it onto, with everyone’s highlights and notes on it. This can’t be undone.'}
+                ? 'The PDF and all your work on it are erased from this device. This can’t be undone.'
+                : 'The PDF and all associated notes and highlights will be erased for everyone. This can’t be undone.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -454,11 +459,11 @@ function RenameDialog({
           <AlertDialogHeader>
             <AlertDialogTitle>Rename PDF</AlertDialogTitle>
           </AlertDialogHeader>
-          <Input
+          <LimitedInput
+            limit={LIMITS.documentName}
             aria-label="PDF name"
             value={name}
-            maxLength={LIMITS.documentName}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             autoFocus
           />
           <AlertDialogFooter>

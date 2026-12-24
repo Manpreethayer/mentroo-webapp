@@ -3,7 +3,7 @@
 import type { Me } from '@mentroo/shared';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 
 const KEPT = 'mentroo:me';
@@ -44,9 +44,27 @@ export function useMe({ requireAccount = false } = {}) {
       }
       try {
         const m = await api.me();
-        rememberMe(m);
-        if (!cancelled) setMe(m);
-      } catch {
+        if (!cancelled) {
+          rememberMe(m);
+          setMe(m);
+        }
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          (error.status === 401 || error.code === 'agreement_required')
+        ) {
+          // A deleted account or declined review must not restore the cached
+          // profile or redirect /login back here. Preserve newer sessions and device work.
+          if (cancelled) return;
+          setMe(null);
+          const auth = supabase().auth;
+          const current = await auth.getSession();
+          if (!cancelled && current.data.session?.access_token === data.session.access_token) {
+            forgetMe();
+            await auth.signOut({ scope: 'local' });
+          }
+          return;
+        }
         // Offline: who you were last time, if it's the same session.
         const kept = keptMe(data.session.user.id);
         if (!cancelled && kept) setMe(kept);

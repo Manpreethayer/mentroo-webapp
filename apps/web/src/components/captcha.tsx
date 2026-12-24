@@ -1,7 +1,7 @@
 'use client';
 
 import { Turnstile, type TurnstileInstance } from '@marsidev/react-turnstile';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { env } from '@/lib/env';
 
 /**
@@ -10,37 +10,43 @@ import { env } from '@/lib/env';
  */
 export function useCaptcha() {
   const ref = useRef<TurnstileInstance | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const waiters = useRef<((t: string | null) => void)[]>([]);
+  const token = useRef<string | null>(null);
+  const pending = useRef<((value: string | null) => void) | null>(null);
 
-  const resolve = (t: string | null) => {
-    setToken(t);
-    if (t) for (const w of waiters.current.splice(0)) w(t);
-  };
+  useEffect(() => () => pending.current?.(null), []);
 
-  /** A fresh token (each one works once). Resolves immediately when Turnstile is off. */
+  // Never submit an empty token when verification is enabled. A token arriving
+  // during a request belongs to that request only, including on retries.
   const getToken = useCallback(async (): Promise<string | null> => {
     if (!env.turnstileSiteKey) return null;
-    const current = token;
-    if (current) {
-      setToken(null);
-      ref.current?.reset();
-      return current;
-    }
-    return new Promise((r) => {
-      waiters.current.push(r);
-      setTimeout(() => r(null), 15_000);
-    });
-  }, [token]);
+    if (pending.current) throw new Error('Verification is already in progress.');
+    const value =
+      token.current ??
+      (await new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => pending.current?.(null), 30_000);
+        pending.current = (result) => {
+          clearTimeout(timer);
+          pending.current = null;
+          resolve(result);
+        };
+      }));
+    token.current = null;
+    ref.current?.reset();
+    if (!value) throw new Error('Verification timed out. Check your connection and try again.');
+    return value;
+  }, []);
 
   const widget = env.turnstileSiteKey ? (
     <Turnstile
       ref={ref}
       siteKey={env.turnstileSiteKey}
       options={{ size: 'invisible', appearance: 'interaction-only' }}
-      onSuccess={resolve}
+      onSuccess={(value) => {
+        if (pending.current) pending.current(value);
+        else token.current = value;
+      }}
       onExpire={() => {
-        setToken(null);
+        token.current = null;
         ref.current?.reset();
       }}
     />

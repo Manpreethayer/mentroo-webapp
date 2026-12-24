@@ -54,11 +54,25 @@ jobs:
             curl -fsS -o /dev/null "$url" || { echo "::error::$url did not start"; tail -100 dev.log; exit 1; }
           done
 
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install --with-deps chromium webkit
 
       - run: pnpm e2e
 
       - run: pnpm e2e:phone
+
+      - run: pnpm exec playwright test --project=webkit
+
+      - name: Production sign-in, menus, live drawing and offline smoke tests
+        env:
+          E2E_PRODUCTION: "1"
+          E2E_BASE_URL: http://127.0.0.1:3102
+        run: |
+          pnpm --filter @mentroo/web build
+          pnpm --filter @mentroo/web exec next start --hostname 127.0.0.1 --port 3102 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null "$E2E_BASE_URL/dashboard"
+          pnpm exec playwright test e2e/auth.spec.ts e2e/legal.spec.ts e2e/offline.spec.ts e2e/production-board.spec.ts e2e/menu-layout.spec.ts
 
       - if: failure()
         uses: actions/upload-artifact@v4

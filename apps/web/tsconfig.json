@@ -17,7 +17,9 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@mentroo/shared": ["../../packages/shared/src/index.ts"]
+      "@mentroo/shared": ["../../packages/shared/src/index.ts"],
+      "@mentroo/shared/constants": ["../../packages/shared/src/constants.ts"],
+      "@mentroo/shared/page-ranges": ["../../packages/shared/src/page-ranges.ts"]
     }
   },
   "include": [

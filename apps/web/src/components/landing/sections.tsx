@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES as release } from '@mentroo/shared/constants';
 import {
   ArrowRight,
   BookOpen,
@@ -302,7 +303,7 @@ const BENTO: { icon: LucideIcon; title: string; body: string; visual: ReactNode 
   {
     icon: ShieldCheck,
     title: 'Private by default',
-    body: 'Only people with your link get in. Let them draw or just watch, remove anyone, or reset the link to shut out old copies.',
+    body: 'Invite viewers or editors by email, or share a guest link. Reset the link whenever you want to end guest access.',
     visual: <ShareVisual />,
   },
 ];
@@ -421,7 +422,7 @@ export const GENERAL_FAQ = [
   },
   {
     q: 'Do the people I invite need an account?',
-    a: 'No. They open your link and type a name. You need an account to share a board, but not to start one.',
+    a: 'People invited by email sign in with that address. Guests can open a shared link and type a name.',
   },
   {
     q: 'Can I use Mentroo without an account?',
@@ -445,7 +446,7 @@ export const GENERAL_FAQ = [
   },
   {
     q: 'Who can see my boards?',
-    a: 'Only people you share the invite link with. You can reset the link to shut out old copies, remove anyone, and make the board view-only.',
+    a: 'Boards start restricted. Invite people by email or turn on a link for anyone to view or edit.',
   },
 ];
 
@@ -506,7 +507,11 @@ export function CtaSection({
         />
         <div
           aria-hidden
-          className="cta-glow -translate-x-1/2 absolute top-[-40%] left-1/2 h-64 w-80 rounded-full bg-[oklch(0.9_0.2_127)] opacity-25 blur-[110px] sm:h-[28rem] sm:w-[44rem]"
+          className={
+            release.audiencePages
+              ? 'cta-glow -translate-x-1/2 absolute top-[-40%] left-1/2 h-64 w-80 rounded-full bg-[oklch(0.9_0.2_127)] opacity-25 blur-[110px] sm:h-[28rem] sm:w-[44rem]'
+              : 'absolute inset-0 bg-[radial-gradient(ellipse_at_top,#baf54e30,transparent_70%)]'
+          }
         />
         <div className="relative">
           <h2 className="mx-auto max-w-2xl text-balance font-heading font-medium text-4xl tracking-tight sm:text-5xl">
@@ -529,8 +534,7 @@ export function CtaSection({
             )}
           </div>
           <p className="mt-6 inline-flex items-center gap-1.5 text-sm text-white/60">
-            <ShieldCheck className="size-4" /> Private by default. Only people with your link get
-            in.
+            <ShieldCheck className="size-4" /> Private by default. You choose who gets access.
           </p>
         </div>
       </div>

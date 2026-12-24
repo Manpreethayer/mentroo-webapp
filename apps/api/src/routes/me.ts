@@ -1,15 +1,27 @@
 import {
+  agreements,
   and,
   boardMembers,
   boards,
   bookNotebooks,
   books,
+  collectionMembers,
+  collections,
   eq,
+  invitations,
   isNotNull,
   ne,
+  pageDrafts,
   profiles,
+  publicPages,
 } from '@mentroo/db';
-import { Me, UpdateMeBody } from '@mentroo/shared';
+import {
+  AGREEMENT_VERSION,
+  Me,
+  PEOPLE_CHANNEL,
+  type PeopleSignal,
+  UpdateMeBody,
+} from '@mentroo/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { currentUser, ensureProfile } from '../access';
@@ -18,6 +30,30 @@ import { deleteBooks } from './books';
 
 export const meRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app.deps;
+
+  app.post(
+    '/me/agreement',
+    {
+      onRequest: app.authenticateGuest,
+      schema: {
+        body: z.strictObject({
+          version: z.literal(AGREEMENT_VERSION),
+          adult: z.literal(true),
+          acceptTerms: z.literal(true),
+          readPrivacy: z.literal(true),
+        }),
+      },
+    },
+    async (req) => {
+      const user = currentUser(req);
+      await ensureProfile(db, user);
+      await db
+        .insert(agreements)
+        .values({ userId: user.id, version: req.body.version })
+        .onConflictDoNothing();
+      return { ok: true };
+    },
+  );
 
   app.get(
     '/me',
@@ -62,7 +98,7 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
 
   /**
    * Delete the account. Sign-in stops working at once, as do the person's boards; the boards'
-   * contents and recordings are erased within a few minutes (cleanup.ts), however many there are.
+   * contents and recordings are queued for batched cleanup and retried after storage failures.
    */
   app.delete(
     '/me',
@@ -72,19 +108,34 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) => {
       const user = currentUser(req);
-      const owned = await db
-        .update(boards)
-        // Long past the time deleted boards can be restored, so the next cleanup takes them.
-        .set({ archivedAt: new Date(0) })
-        .where(eq(boards.ownerId, user.id))
-        .returning({ id: boards.id });
+      // The profile outlives the sign-in until deferred board cleanup. Remove
+      // collection links and memberships here instead of relying on profile cascades.
+      const owned = await db.transaction(async (tx) => {
+        await tx.delete(agreements).where(eq(agreements.userId, user.id));
+        await tx.delete(publicPages).where(eq(publicPages.ownerId, user.id));
+        await tx.delete(pageDrafts).where(eq(pageDrafts.ownerId, user.id));
+        const archived = await tx
+          .update(boards)
+          .set({ archivedAt: new Date(0) })
+          .where(eq(boards.ownerId, user.id))
+          .returning({ id: boards.id });
+        await tx
+          .delete(boardMembers)
+          .where(and(eq(boardMembers.userId, user.id), ne(boardMembers.role, 'owner')));
+        await tx.delete(invitations).where(eq(invitations.userId, user.id));
+        await tx.delete(collectionMembers).where(eq(collectionMembers.userId, user.id));
+        await tx.delete(collections).where(eq(collections.ownerId, user.id));
+        return archived;
+      });
       await closeBoards(
         app.deps,
         owned.map((b) => b.id),
       );
-      await db
-        .delete(boardMembers)
-        .where(and(eq(boardMembers.userId, user.id), ne(boardMembers.role, 'owner')));
+      await app.deps.storage.deletePrefix(app.deps.config.S3_BUCKET_FILES, `pages/${user.id}/`);
+      await app.deps.redis.publish(
+        PEOPLE_CHANNEL,
+        JSON.stringify({ action: 'account-deleted', userId: user.id } satisfies PeopleSignal),
+      );
       // Their library, and their private notes and flashcards on other people's books.
       await deleteBooks(app.deps, await db.select().from(books).where(eq(books.ownerId, user.id)));
       await db.delete(bookNotebooks).where(eq(bookNotebooks.userId, user.id));

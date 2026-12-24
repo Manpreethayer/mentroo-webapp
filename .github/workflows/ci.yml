@@ -51,21 +51,29 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Check production dependencies for high and critical advisories
+        run: pnpm audit --prod --audit-level high
+
       - name: Lint & format
         run: pnpm lint
+
+      - name: Test deployment checks
+        run: node --test scripts/check-data-api.test.mjs
 
       - name: Typecheck
         run: pnpm typecheck
 
+      # Build before tests compile workspace dependencies. Vercel starts without dist/.
+      - name: Clean standalone web build
+        run: |
+          cp apps/web/.env.example apps/web/.env.local
+          pnpm --filter @mentroo/web build
+
       - name: Unit tests
         run: pnpm test
 
-      - name: Build
-        # Verify the web build before hosted environments exist, using public local settings.
-        # Deployment builds get their environment-specific settings from Vercel in deploy-env.yml.
-        run: |
-          cp apps/web/.env.example apps/web/.env.local
-          pnpm build
+      - name: Build services
+        run: pnpm exec turbo run build --filter=@mentroo/api --filter=@mentroo/collab
 
       - name: Migrations are up to date with the schema
         run: |

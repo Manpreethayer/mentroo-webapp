@@ -1,22 +1,21 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 
 /** Object URLs for pictures kept as Blobs (board previews, book covers), freed when they change. */
 export function useBlobUrls<T extends { id: string }>(items: T[] | null, field: keyof T) {
-  const urls = useMemo(() => {
-    const m = new Map<string, string>();
+  const [urls, setUrls] = useState(() => new Map<string, string>());
+  // A discarded render never gets a cleanup, so only allocate URLs after commit.
+  useEffect(() => {
+    const next = new Map<string, string>();
     for (const it of items ?? []) {
       const b = it[field];
-      if (b instanceof Blob) m.set(it.id, URL.createObjectURL(b));
+      if (b instanceof Blob) next.set(it.id, URL.createObjectURL(b));
     }
-    return m;
+    setUrls((previous) => (previous.size || next.size ? next : previous));
+    return () => {
+      for (const url of next.values()) URL.revokeObjectURL(url);
+    };
   }, [items, field]);
-  useEffect(
-    () => () => {
-      for (const u of urls.values()) URL.revokeObjectURL(u);
-    },
-    [urls],
-  );
   return urls;
 }

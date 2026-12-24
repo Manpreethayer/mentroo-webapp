@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES, truncateText } from '@mentroo/shared/constants';
 import {
   Crown,
   EyeOff,
@@ -48,7 +49,11 @@ type View = 'speaker' | 'everyone' | 'hidden';
 const VIEWS: { value: View; label: string; icon: LucideIcon }[] = [
   { value: 'speaker', label: 'Speaker', icon: UserRound },
   { value: 'everyone', label: 'Everyone', icon: UsersRound },
-  { value: 'hidden', label: 'Hide video', icon: EyeOff },
+  {
+    value: 'hidden',
+    label: FEATURES.videoCalls ? 'Hide video' : 'Hide participants',
+    icon: EyeOff,
+  },
 ];
 
 type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -278,13 +283,15 @@ export function CallDock({
             >
               {s.micOn ? <Mic /> : <MicOff />}
             </IconButton>
-            <IconButton
-              label={s.camOn ? 'Turn camera off' : 'Turn camera on'}
-              off={!s.camOn}
-              onClick={() => call.setCam(!s.camOn)}
-            >
-              {s.camOn ? <Video /> : <VideoOff />}
-            </IconButton>
+            {FEATURES.videoCalls && (
+              <IconButton
+                label={s.camOn ? 'Turn camera off' : 'Turn camera on'}
+                off={!s.camOn}
+                onClick={() => call.setCam(!s.camOn)}
+              >
+                {s.camOn ? <Video /> : <VideoOff />}
+              </IconButton>
+            )}
             <DeviceMenu call={call} state={s} />
             <DropdownMenu>
               {/* No tooltip: it would come back as the menu closes, over the speaker's name. */}
@@ -354,7 +361,8 @@ export function CallDock({
             disabled={s.status === 'joining'}
             onClick={() => void call.join()}
           >
-            <Video /> {!compact && (s.status === 'joining' ? 'Joining…' : 'Join call')}
+            {FEATURES.videoCalls ? <Video /> : <Mic />}{' '}
+            {!compact && (s.status === 'joining' ? 'Joining…' : 'Join call')}
           </Button>
         )}
       </div>
@@ -554,7 +562,7 @@ function Tile({
             className="flex size-12 items-center justify-center rounded-full text-lg font-semibold text-neutral-900"
             style={{ background: p.color }}
           >
-            {p.name.slice(0, 1).toUpperCase()}
+            {truncateText(p.name, 1).toUpperCase()}
           </span>
         </div>
       )}

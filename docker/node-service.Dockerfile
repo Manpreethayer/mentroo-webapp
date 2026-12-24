@@ -14,7 +14,7 @@ WORKDIR /repo
 FROM base AS pruner
 ARG APP
 COPY . .
-RUN pnpm dlx turbo@2.11.10 prune @mentroo/${APP} --docker
+RUN pnpm dlx turbo@2.11.13 prune @mentroo/${APP} --docker
 
 # 2. Install (cached by lockfile), build, then produce a self-contained production folder.
 FROM base AS builder
@@ -23,11 +23,9 @@ COPY --from=pruner /repo/out/json/ .
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile --ignore-scripts
 COPY --from=pruner /repo/out/full/ .
-# Run turbo directly, not through pnpm: a pnpm parent marks its children with
-# pnpm_config_verify_deps_before_run="false", which pnpm 10 reads as truthy, so every parallel
-# `pnpm run build` re-checks node_modules and rewrites the shared workspace-state file (non-atomic
-# write). Concurrent builds then read it half-written: "Unexpected end of JSON input".
-RUN ./node_modules/.bin/turbo run build --filter=@mentroo/${APP}
+# Build the pruned dependency graph in order. One writer avoids pnpm's shared
+# workspace-state race and avoids Turbo log/cache writes under amd64 emulation.
+RUN pnpm --filter "@mentroo/${APP}..." --workspace-concurrency=1 run build
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm deploy --filter=@mentroo/${APP} --prod --legacy --ignore-scripts /prod
 

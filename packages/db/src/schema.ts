@@ -2,9 +2,12 @@ import { sql } from 'drizzle-orm';
 import {
   bigserial,
   boolean,
+  check,
   customType,
+  date,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -33,9 +36,41 @@ export const profiles = pgTable('profiles', {
   createdAt: createdAt(),
 });
 
+/** One immutable acknowledgement per policy release, including anonymous guests. */
+export const agreements = pgTable(
+  'agreements',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    version: text('version').notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.version] })],
+).enableRLS();
+
+export const collections = pgTable(
+  'collections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    allowCloning: boolean('allow_cloning').notNull().default(false),
+    sharing: text('sharing', { enum: ['private', 'viewer', 'editor'] })
+      .notNull()
+      .default('private'),
+    inviteVersion: integer('invite_version').notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [index('collections_owner_idx').on(t.ownerId)],
+);
+
 export const boards = pgTable(
   'boards',
   {
+    collectionId: uuid('collection_id').references(() => collections.id, { onDelete: 'set null' }),
     id: uuid('id').primaryKey().defaultRandom(),
     ownerId: uuid('owner_id')
       .notNull()
@@ -56,6 +91,10 @@ export const boards = pgTable(
     /** Hidden from the dashboard; the board and its replays are kept. */
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     /** Off: only the owner can draw; everyone else on the board watches. */
+    allowCloning: boolean('allow_cloning').notNull().default(false),
+    sharing: text('sharing', { enum: ['private', 'viewer', 'editor'] })
+      .notNull()
+      .default('private'),
     everyoneCanDraw: boolean('everyone_can_draw').notNull().default(true),
     /** Bumped to revoke every invite link shared so far. */
     inviteVersion: integer('invite_version').notNull().default(1),
@@ -69,6 +108,7 @@ export const boards = pgTable(
     previewAt: timestamp('preview_at', { withTimezone: true }),
   },
   (t) => [
+    index('boards_collection_idx').on(t.collectionId),
     index('boards_owner_idx').on(t.ownerId),
     /** The dashboard: a host's saved boards, most recently used first (keyset pages). */
     index('boards_dashboard_idx')
@@ -78,6 +118,48 @@ export const boards = pgTable(
     index('boards_expires_idx').on(t.expiresAt).where(sql`${t.expiresAt} is not null`),
     /** Deleted boards: the owner's list of them, and finding the ones to erase. */
     index('boards_archived_idx').on(t.archivedAt).where(sql`${t.archivedAt} is not null`),
+  ],
+);
+
+// Named grants survive link resets. A pending grant is claimed by the signed-in
+// recipient only. A membership without an invitation is bound to general access.
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    boardId: uuid('board_id').references(() => boards.id, { onDelete: 'cascade' }),
+    collectionId: uuid('collection_id').references(() => collections.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    permission: text('permission', { enum: ['viewer', 'editor'] }).notNull(),
+    userId: uuid('user_id').references(() => profiles.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('invitation_target', sql`num_nonnulls(${t.boardId},${t.collectionId}) = 1`),
+    check('invitation_permission', sql`${t.permission} in ('viewer','editor')`),
+    uniqueIndex('invitations_board_email').on(t.boardId, t.email),
+    uniqueIndex('invitations_collection_email').on(t.collectionId, t.email),
+    index('invitations_pending').on(t.email).where(sql`${t.userId} is null`),
+    index('invitations_user').on(t.userId),
+  ],
+);
+
+export const collectionMembers = pgTable(
+  'collection_members',
+  {
+    collectionId: uuid('collection_id')
+      .notNull()
+      .references(() => collections.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    invitationId: uuid('invitation_id').references(() => invitations.id, { onDelete: 'cascade' }),
+    joinedAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.collectionId, t.userId] }),
+    index('collection_members_invite_idx').on(t.invitationId),
+    index('collection_members_user_idx').on(t.userId),
   ],
 );
 
@@ -94,12 +176,14 @@ export const boardMembers = pgTable(
       .notNull()
       .references(() => profiles.id, { onDelete: 'cascade' }),
     role: text('role').$type<BoardRole>().notNull(),
+    invitationId: uuid('invitation_id').references(() => invitations.id, { onDelete: 'cascade' }),
     joinedAt: createdAt(),
     /** When they last opened it: the sidebar's Recent. */
     openedAt: timestamp('opened_at', { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.boardId, t.userId] }),
+    index('board_members_invite_idx').on(t.invitationId),
     index('board_members_user_idx').on(t.userId),
     index('board_members_recent_idx').on(t.userId, t.openedAt),
   ],
@@ -267,4 +351,42 @@ export const sessionAudio = pgTable(
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.sessionId, t.segment, t.chunk] })],
+);
+
+// Separate rows keep edits completely independent of the live projection.
+// The public lookup uses the unique handle index and never selects the private draft.
+export const pageDrafts = pgTable('page_drafts', {
+  ownerId: uuid('owner_id')
+    .primaryKey()
+    .references(() => profiles.id, { onDelete: 'cascade' }),
+  data: jsonb('data').notNull(),
+  revision: integer('revision').notNull(),
+});
+export const publicPages = pgTable('public_pages', {
+  ownerId: uuid('owner_id')
+    .primaryKey()
+    .references(() => profiles.id, { onDelete: 'cascade' }),
+  handle: text('handle').notNull().unique(),
+  visible: boolean('visible').notNull().default(false),
+  data: jsonb('data').notNull(),
+  photo: bytea('photo'),
+  revision: integer('revision').notNull(),
+});
+
+// Only aggregate public activity. Targets are published IDs or hashes, never visitor data.
+export const pageMetrics = pgTable(
+  'page_metrics',
+  {
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => publicPages.ownerId, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    kind: text('kind', { enum: ['views', 'clicks', 'opens'] }).notNull(),
+    target: text('target').notNull(),
+    count: integer('count').notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.day, t.kind, t.target] }),
+    index('page_metrics_expiry_idx').on(t.day),
+  ],
 );

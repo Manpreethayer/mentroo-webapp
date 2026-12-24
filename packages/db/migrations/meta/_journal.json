@@ -99,6 +99,48 @@
       "when": 1797003561972,
       "tag": "0013_lock_data_api",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797407931225,
+      "tag": "0014_collections",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797415738841,
+      "tag": "0015_cloning",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797438574605,
+      "tag": "0016_my_page",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797485733456,
+      "tag": "0017_sharing_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797571228722,
+      "tag": "0018_page_insights",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797710874476,
+      "tag": "0019_agreements",
+      "breakpoints": true
     }
   ]
 }

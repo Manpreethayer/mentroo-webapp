@@ -1,11 +1,13 @@
 'use client';
 
 import type { Board, Me } from '@mentroo/shared';
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { Agreement } from '@/components/agreement';
 import { useCaptcha } from '@/components/captcha';
 import { Logo } from '@/components/logo';
 import { Button } from '@/components/ui/button';
@@ -17,9 +19,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Spinner } from '@/components/ui/spinner';
+import { useSessionChanged } from '@/hooks/use-session-changed';
 import { ApiError, api } from '@/lib/api';
 import { ensureGuestSession, supabase } from '@/lib/supabase';
 
@@ -33,7 +36,7 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'name'; inviteToken: string | null }
   | { kind: 'ready'; board: Board; me: Me }
-  | { kind: 'error'; title: string; message: string };
+  | { kind: 'error'; title: string; message: string; retry?: boolean };
 
 const tokenFromHash = () => new URLSearchParams(location.hash.slice(1)).get('i');
 
@@ -41,12 +44,15 @@ export default function BoardPage() {
   const { id } = useParams<{ id: string }>();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const { widget, getToken } = useCaptcha();
+  const changed = useSessionChanged(phase.kind === 'ready' ? phase.me.id : undefined);
 
   const open = useCallback(
     async (inviteToken: string | null) => {
       try {
         const me = await api.me();
         const board = inviteToken ? await api.join(id, inviteToken) : await api.board(id);
+        if (board.kind === 'reading' && !FEATURES.readingRooms)
+          throw new ApiError(404, 'not_found', 'Room unavailable.');
         // Participants don't need the token in the address bar once they're on the board.
         if (inviteToken && board.role !== 'owner')
           history.replaceState(null, '', location.pathname);
@@ -60,13 +66,17 @@ export default function BoardPage() {
             message:
               err.code === 'invalid_invite'
                 ? 'The link has expired or was reset. Ask the host for a new one.'
-                : 'It may have been deleted, or you need an invite link to join it.',
+                : 'Check that you’re signed in with the invited email address, or ask the owner for a new link.',
           });
         else
           setPhase({
             kind: 'error',
-            title: 'Something went wrong',
-            message: (err as Error).message,
+            title: navigator.onLine ? 'Couldn’t open the board' : 'You’re offline',
+            message:
+              err instanceof ApiError
+                ? err.message
+                : 'Reconnect to open this shared board. You can still use boards saved on this device.',
+            retry: true,
           });
       }
     },
@@ -83,7 +93,7 @@ export default function BoardPage() {
           setPhase({
             kind: 'error',
             title: 'You need an invite link',
-            message: 'Ask the host for the link to this board, or sign in if it’s yours.',
+            message: 'Sign in with the invited email address or ask the owner for a link.',
           });
         return;
       }
@@ -91,6 +101,15 @@ export default function BoardPage() {
     })();
   }, [open]);
 
+  if (changed)
+    return (
+      <Screen>
+        <p>Your session has changed.</p>
+        <Button asChild className="mt-4 h-11">
+          <a href="/dashboard">Open dashboard</a>
+        </Button>
+      </Screen>
+    );
   if (phase.kind === 'loading') return <Loading />;
   if (phase.kind === 'error')
     return (
@@ -104,9 +123,15 @@ export default function BoardPage() {
             <Button variant="outline" className="flex-1" asChild>
               <Link href="/">Home</Link>
             </Button>
-            <Button className="flex-1" asChild>
-              <Link href={`/login?next=${encodeURIComponent(`/b/${id}`)}`}>Sign in</Link>
-            </Button>
+            {phase.retry ? (
+              <Button className="flex-1" onClick={() => location.reload()}>
+                Try again
+              </Button>
+            ) : (
+              <Button className="flex-1" asChild>
+                <Link href={`/login?next=${encodeURIComponent(`/b/${id}`)}`}>Sign in</Link>
+              </Button>
+            )}
           </CardFooter>
         </Card>
       </Screen>
@@ -115,8 +140,10 @@ export default function BoardPage() {
     return (
       <>
         <NamePrompt
+          needsAgreement={!!phase.inviteToken}
           onSubmit={async (name) => {
-            await ensureGuestSession(await getToken());
+            const session = await ensureGuestSession(getToken);
+            if (phase.inviteToken) await api.acceptAgreement(session.user.id);
             await api.updateMe(name);
             await open(phase.inviteToken ?? tokenFromHash());
           }}
@@ -124,7 +151,7 @@ export default function BoardPage() {
         {widget}
       </>
     );
-  return <BoardRoom initialBoard={phase.board} me={phase.me} />;
+  return <BoardRoom key={phase.board.id} initialBoard={phase.board} me={phase.me} />;
 }
 
 function Screen({ children }: { children: React.ReactNode }) {
@@ -138,7 +165,14 @@ function Screen({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NamePrompt({ onSubmit }: { onSubmit: (name: string) => Promise<void> }) {
+function NamePrompt({
+  onSubmit,
+  needsAgreement,
+}: {
+  needsAgreement: boolean;
+  onSubmit: (name: string) => Promise<void>;
+}) {
+  const [agreed, setAgreed] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   return (
@@ -148,6 +182,7 @@ function NamePrompt({ onSubmit }: { onSubmit: (name: string) => Promise<void> })
           className="contents"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (needsAgreement && !agreed) return;
             setBusy(true);
             try {
               await onSubmit(name.trim());
@@ -159,23 +194,31 @@ function NamePrompt({ onSubmit }: { onSubmit: (name: string) => Promise<void> })
         >
           <CardHeader>
             <CardTitle className="text-xl">What’s your name?</CardTitle>
-            <CardDescription>It’s shown next to your cursor and on the call.</CardDescription>
+            <CardDescription>
+              It’s shown next to your cursor{FEATURES.audioCalls && ' and on the call'}.
+            </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2">
             <Label htmlFor="name">Your name</Label>
-            <Input
+            <LimitedInput
+              limit={LIMITS.displayName}
               id="name"
               autoFocus
               required
-              maxLength={40}
               placeholder="e.g. Priya"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onValueChange={setName}
               className="h-10"
             />
+            {needsAgreement && <Agreement checked={agreed} onChange={setAgreed} disabled={busy} />}
           </CardContent>
           <CardFooter className="flex-col gap-2">
-            <Button type="submit" size="lg" className="h-10 w-full" disabled={busy || !name.trim()}>
+            <Button
+              type="submit"
+              size="lg"
+              className="h-10 w-full"
+              disabled={busy || !name.trim() || (needsAgreement && !agreed)}
+            >
               {busy && <Spinner />}
               Join
             </Button>

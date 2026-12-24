@@ -23,6 +23,8 @@ import {
 } from '@mentroo/shared';
 import type { Redis } from 'ioredis';
 import type { Config } from './config';
+import { cleanPageImages } from './page-images';
+import { expireInsights } from './page-insights';
 import type { Storage } from './storage';
 
 interface Deps {
@@ -152,5 +154,7 @@ export async function cleanUp(deps: Deps) {
     overdue: await endOverdueSessions(deps),
     abandoned: await endAbandonedSessions(deps),
     erased: await eraseOldBoards(deps),
+    thumbnails: await cleanPageImages(deps),
+    insights: await expireInsights(deps.db),
   };
 }

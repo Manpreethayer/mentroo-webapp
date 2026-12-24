@@ -1,8 +1,9 @@
 import type { Book } from '@mentroo/shared';
-import { Cloud, HardDrive, Layers } from 'lucide-react';
+import { FEATURES } from '@mentroo/shared/constants';
+import { Layers } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlaceIcon } from '@/components/storage-badge';
 import { cn } from '@/lib/utils';
 
 /** Spine colours for books without a cover image (picked from the title, so they stay put). */
@@ -71,25 +72,6 @@ export function ProgressBar({ book }: { book: Pick<Book, 'pages' | 'progress'> }
   );
 }
 
-/** Where a board or PDF lives: in the account (synced) or only in this browser (offline). */
-export function PlaceIcon({ place }: { place: 'cloud' | 'device' }) {
-  const Icon = place === 'cloud' ? Cloud : HardDrive;
-  const label =
-    place === 'cloud'
-      ? 'In your account. Syncs to all your devices.'
-      : 'On this device only. Private, and works offline.';
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="shrink-0 text-muted-foreground" role="img" aria-label={label}>
-          <Icon className="size-3.5" aria-hidden />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 /**
  * A book in a list: cover, its name on one line (cut with "…", the whole name on hover), where it
  * lives, how far you've read and flashcards to review. `menu` sits over the cover's corner.
@@ -108,8 +90,9 @@ export function BookCard({
   caption?: string;
   menu?: ReactNode;
 }) {
-  const progress = book.progress === undefined ? null : progressText(book as Book);
-  const due = book.progress === undefined ? null : dueText(book as Book);
+  const progress =
+    !FEATURES.studyProgress || book.progress === undefined ? null : progressText(book as Book);
+  const due = !FEATURES.flashcards || book.progress === undefined ? null : dueText(book as Book);
   return (
     <div className="group relative">
       <Link href={href} className="block outline-none">
@@ -133,7 +116,7 @@ export function BookCard({
           <span className="truncate">{due}</span>
         </span>
       )}
-      {book.progress !== undefined && (
+      {FEATURES.studyProgress && book.progress !== undefined && (
         <span className="mt-1 block">
           <ProgressBar book={book as Book} />
         </span>

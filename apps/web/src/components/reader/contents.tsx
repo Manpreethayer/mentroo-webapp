@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReaderBookmark } from '@mentroo/shared';
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import {
   Bookmark,
   Check,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Input } from '@/components/ui/input';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { countPages, parseRanges } from '@/lib/page-ranges';
 import { pagesDrawn, pageText } from '@/lib/pdf';
@@ -228,14 +229,16 @@ function Pages({
 
   return (
     <>
-      <div className="px-3 pb-2">
-        <div className="mb-1 text-muted-foreground text-xs">
-          You’ve read {count} of {pages} {pages === 1 ? 'page' : 'pages'} ({percent}%)
+      {FEATURES.studyProgress && (
+        <div className="px-3 pb-2">
+          <div className="mb-1 text-muted-foreground text-xs">
+            You’ve read {count} of {pages} {pages === 1 ? 'page' : 'pages'} ({percent}%)
+          </div>
+          <div className="h-1 overflow-hidden rounded-full bg-muted">
+            <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
+          </div>
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-muted">
-          <div className="h-full bg-brand transition-[width]" style={{ width: `${percent}%` }} />
-        </div>
-      </div>
+      )}
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <div className="relative" style={{ height: rows * rowH }}>
           <div
@@ -334,10 +337,11 @@ function SearchTab({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative p-2">
         <Search className="pointer-events-none absolute top-1/2 left-4.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
+        <LimitedInput
+          limit={LIMITS.search}
           autoFocus
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onValueChange={setText}
           placeholder="Find in this PDF"
           aria-label="Find in this PDF"
           className="pr-8 pl-8"
@@ -419,10 +423,10 @@ function Bookmarks({
             <Lock className="size-3 shrink-0 text-muted-foreground" aria-label="Only you" />
           )}
           {canEdit(id) ? (
-            <input
+            <LimitedInput
+              limit={LIMITS.bookmark}
               defaultValue={b.name}
               aria-label={`Name of the bookmark on page ${b.page}`}
-              maxLength={80}
               onFocus={() => onGo(b.page)}
               onBlur={(e) => {
                 const name = e.target.value.trim();
@@ -430,7 +434,8 @@ function Bookmarks({
                 else e.target.value = b.name;
               }}
               onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-              className="min-w-0 flex-1 truncate rounded bg-transparent px-1 py-1 text-sm outline-none focus:bg-background focus:ring-1 focus:ring-ring"
+              wrapperClassName="flex-1"
+              className="truncate border-0 bg-transparent px-1 py-1 text-sm shadow-none focus:bg-background"
             />
           ) : (
             <button
@@ -514,7 +519,9 @@ export function Contents({
       )}
     >
       <div role="tablist" aria-label="Contents" className="flex gap-0.5 border-b p-1">
-        {TABS.map(({ tab: t, label, icon: Icon }) => {
+        {TABS.filter(
+          (t) => (FEATURES.flashcards || t.tab !== 'cards') && (notes || t.tab !== 'notes'),
+        ).map(({ tab: t, label, icon: Icon }) => {
           const badge = t === 'cards' ? dueCards : t === 'bookmarks' ? bookmarks.length : 0;
           return (
             <Tooltip key={t}>
@@ -567,7 +574,7 @@ export function Contents({
           onRemove={onRemove}
         />
       )}
-      {tab === 'cards' && cards}
+      {FEATURES.flashcards && tab === 'cards' && cards}
     </div>
   );
 }

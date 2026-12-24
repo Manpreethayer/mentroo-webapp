@@ -2,8 +2,8 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { authPlugin, type TokenVerifier } from '@mentroo/auth';
-import type { Db } from '@mentroo/db';
-import { LIMITS } from '@mentroo/shared';
+import { createReadinessCheck, type Db } from '@mentroo/db';
+import { FEATURES, LIMITS } from '@mentroo/shared';
 import * as Sentry from '@sentry/node';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import {
@@ -16,11 +16,16 @@ import type { Redis } from 'ioredis';
 import type { Config } from './config';
 import type { Invites } from './invite';
 import type { BoardMedia } from './media';
+import { claimInvitations } from './members';
 import { boardRoutes } from './routes/boards';
 import { bookRoutes } from './routes/books';
+import { collectionRoutes } from './routes/collections';
+import { copyRoutes } from './routes/copies';
 import { fileRoutes } from './routes/files';
+import { invitationRoutes } from './routes/invitations';
 import { meRoutes } from './routes/me';
 import { mediaRoutes } from './routes/media';
+import { pageRoutes } from './routes/pages';
 import { recentRoutes } from './routes/recents';
 import { sessionRoutes } from './routes/sessions';
 import type { Storage } from './storage';
@@ -32,6 +37,7 @@ export interface AppDeps {
   dbPing: () => Promise<void>;
   redis: Redis;
   verifyToken: TokenVerifier;
+  signInState: (userId: string) => Promise<'missing' | 'pending' | 'accepted'>;
   invites: Invites;
   storage: Storage;
   turn: TurnIssuer;
@@ -63,6 +69,15 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
     logger: {
       level: config.NODE_ENV === 'test' ? 'silent' : 'info',
+      // Keep the route template rather than user-supplied paths, filters or tokens.
+      serializers: {
+        req: (req) => ({ method: req.method, route: req.routeOptions?.url, ip: req.ip }),
+        err: (error) => ({
+          type: error instanceof Error ? error.name : 'Error',
+          message: 'Details withheld',
+          stack: '',
+        }),
+      },
       redact: ['req.headers.authorization', 'req.headers.cookie'],
       ...(config.NODE_ENV === 'development' && {
         transport: { target: 'pino-pretty', options: { translateTime: 'SYS:HH:MM:ss' } },
@@ -142,25 +157,55 @@ export async function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
 
   // The running build (the image's git SHA), so a deploy can check it reached every task.
   const version = process.env.SERVICE_VERSION ?? 'dev';
-  app.get('/healthz', async () => ({ ok: true, version }));
-  app.get('/readyz', async (_req, reply) => {
-    try {
-      await Promise.all([deps.dbPing(), deps.redis.ping()]);
-      return { ok: true, version };
-    } catch {
-      return reply.code(503).send({ ok: false, version });
-    }
+  // Load balancers share an IP and must never spend a user's request budget.
+  // Liveness must also work when the rate limiter's Redis store is unavailable.
+  const probe = { config: { rateLimit: false as const } };
+  const ready = createReadinessCheck(() => Promise.all([deps.dbPing(), deps.redis.ping()]));
+  app.get('/healthz', probe, async () => ({ ok: true, version }));
+  app.get('/readyz', probe, async (_req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const ok = deps.redis.status === 'ready' && (await ready());
+    return reply.code(ok ? 200 : 503).send({ ok, version });
   });
 
   await app.register(
     async (v1) => {
+      const entryPoints = new Set([
+        '/v1/me',
+        '/v1/boards',
+        '/v1/collections',
+        '/v1/boards/:id',
+        '/v1/collections/:id',
+      ]);
+      v1.addHook('preHandler', async (req) => {
+        // A signed token may outlive the account. Reject it before claiming
+        // invitations or allowing any operation, including restoring a board.
+        const url = req.routeOptions.url ?? '';
+        if (req.user) {
+          const state = await deps.signInState(req.user.id);
+          if (state === 'missing') throw new HttpError(401, 'unauthorized', 'Sign in to continue.');
+          // Declining updated terms must never prevent erasure.
+          if (
+            state === 'pending' &&
+            url !== '/v1/me/agreement' &&
+            !(url === '/v1/me' && req.method === 'DELETE')
+          )
+            throw new HttpError(403, 'agreement_required', 'Review the current terms to continue.');
+        }
+        if (req.user && ((req.method === 'GET' && entryPoints.has(url)) || url.endsWith('/join')))
+          await claimInvitations(deps, req.user);
+      });
+      await v1.register(invitationRoutes);
       await v1.register(meRoutes);
+      await v1.register(pageRoutes);
       await v1.register(boardRoutes);
-      await v1.register(sessionRoutes);
+      await v1.register(collectionRoutes);
+      await v1.register(copyRoutes);
+      if (FEATURES.recordings) await v1.register(sessionRoutes);
       await v1.register(fileRoutes);
-      await v1.register(bookRoutes);
+      if (FEATURES.books) await v1.register(bookRoutes);
       await v1.register(recentRoutes);
-      await v1.register(mediaRoutes);
+      if (FEATURES.audioCalls) await v1.register(mediaRoutes);
     },
     { prefix: '/v1' },
   );

@@ -2,7 +2,6 @@
 
 import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
-import { loadLocalBoard } from '@/components/local/loaders';
 import { Spinner } from '@/components/ui/spinner';
 
 function Loading() {
@@ -14,10 +13,13 @@ function Loading() {
 }
 
 // Excalidraw needs the browser.
-const LocalBoard = dynamic(() => loadLocalBoard().then((m) => m.LocalBoard), {
-  ssr: false,
-  loading: () => <Loading />,
-});
+const LocalBoard = dynamic(
+  () => import('@/components/local/local-board').then((m) => m.LocalBoard),
+  {
+    ssr: false,
+    loading: () => <Loading />,
+  },
+);
 
 /**
  * A board on this device. One page for every board (`?id=`), so the service worker keeps a

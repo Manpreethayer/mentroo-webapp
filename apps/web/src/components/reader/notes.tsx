@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReaderMark } from '@mentroo/shared';
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import { Copy, Download, Layers, Lock, NotebookPen, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { LimitedTextarea } from '@/components/ui/limited-input';
 import { cn } from '@/lib/utils';
 import { COLORS } from './colors';
 
@@ -143,19 +145,18 @@ export function MarkCard({
         </blockquote>
       )}
       {canEdit ? (
-        <textarea
-          // biome-ignore lint/a11y/noAutofocus: opened to write the note
+        <LimitedTextarea
+          limit={LIMITS.note}
           autoFocus={!mark.note}
           value={note}
-          onChange={(e) => {
+          onValueChange={(value) => {
             typing.current = true;
-            setNote(e.target.value);
+            setNote(value);
           }}
           onBlur={save}
-          maxLength={2000}
           rows={3}
           placeholder="Add a note…"
-          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring"
+          className="max-h-[35dvh] w-full resize-y rounded-md border bg-background px-2 py-1.5 text-base md:text-sm outline-none focus:ring-2 focus:ring-ring"
         />
       ) : (
         mark.note && <p className="whitespace-pre-wrap text-sm">{mark.note}</p>
@@ -163,15 +164,17 @@ export function MarkCard({
       <div className="mt-2 flex items-center gap-1">
         {canEdit && <ColorDots value={mark.color} onChange={(color) => onChange({ color })} />}
         <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Flashcard"
-          title="Flashcard"
-          onClick={onFlashcard}
-        >
-          <Layers />
-        </Button>
+        {FEATURES.flashcards && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Flashcard"
+            title="Flashcard"
+            onClick={onFlashcard}
+          >
+            <Layers />
+          </Button>
+        )}
         {canEdit && (
           <Button
             variant="ghost"

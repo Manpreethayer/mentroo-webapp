@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES } from '@mentroo/shared/constants';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -28,10 +29,13 @@ export function useBackup() {
       a.download = `Mentroo backup ${new Date().toISOString().slice(0, 10)}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-      toast.success(`Backup saved: ${plural(boards, 'board')} and ${plural(books, 'PDF')}`, {
-        id,
-        description: 'Keep it somewhere safe. Import it here or in another browser.',
-      });
+      toast.success(
+        `Backup saved with ${plural(boards, 'board')}${books ? ` and ${plural(books, 'PDF')}` : ''}`,
+        {
+          id,
+          description: 'Keep it somewhere safe. Import it here or in another browser.',
+        },
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'The backup could not be made.', { id });
     } finally {
@@ -67,7 +71,9 @@ export function useBackup() {
       const quota = (err as Error).name === 'QuotaExceededError';
       toast.error(
         quota
-          ? 'This browser is out of space. Delete something, or sign in to keep PDFs in your account.'
+          ? FEATURES.books
+            ? 'This browser is out of space. Delete something, or sign in to keep PDFs in your account.'
+            : 'This browser is out of space. Free up storage and try again.'
           : err instanceof Error
             ? err.message
             : 'That backup could not be imported.',

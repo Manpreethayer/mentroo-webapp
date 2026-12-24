@@ -10,6 +10,7 @@ import {
   type ReaderPosition,
   type ReadingProgress,
 } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import {
   ArrowLeft,
   Bookmark,
@@ -86,6 +87,8 @@ const TOOLS: { tool: ReaderTool; label: string; key: string }[] = [
   { tool: 'laser', label: 'Laser pointer', key: 'l' },
 ];
 const MARKING: ReaderTool[] = ['highlight', 'pen', 'marker'];
+const toolAvailable = (tool: ReaderTool, solo: boolean, canDraw: boolean) =>
+  tool === 'select' || (tool === 'laser' ? !solo : canDraw || FEATURES.privateNotes);
 
 const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
 const GAP = 16;
@@ -458,7 +461,8 @@ function DocumentView(
     layout === 'full' && !mobile ? 'pages' : null,
   );
   const [query, setQuery] = useState('');
-  const [tool, setTool] = useState<ReaderTool>('select');
+  const [chosenTool, setTool] = useState<ReaderTool>('select');
+  const tool = toolAvailable(chosenTool, solo, canDraw) ? chosenTool : 'select';
   const [colors, setColors] = useState({ highlight: '#facc15', pen: '#15181e', marker: '#facc15' });
   const colorKey = tool === 'pen' || tool === 'marker' || tool === 'highlight' ? tool : null;
   const color = colorKey ? colors[colorKey] : '#ef4444';
@@ -654,7 +658,7 @@ function DocumentView(
 
   const marks = useMarks({
     doc,
-    notebook,
+    notebook: FEATURES.privateNotes ? notebook : null,
     documentId,
     meId,
     meName,
@@ -684,7 +688,7 @@ function DocumentView(
 
   /* ------------------------------------------------------------ flashcards */
 
-  const cards = useCards(notebook, documentId);
+  const cards = useCards(FEATURES.flashcards ? notebook : null, documentId);
   const [draft, setDraft] = useState<CardDraft | null>(null);
   const [studying, setStudying] = useState(false);
 
@@ -718,12 +722,16 @@ function DocumentView(
   /* ------------------------------------------------------------ reading progress */
 
   const progressMap = useMemo(
-    () => notebook?.getMap<ReadingProgress>(NOTEBOOK.progress) ?? null,
+    () =>
+      FEATURES.studyProgress
+        ? (notebook?.getMap<ReadingProgress>(NOTEBOOK.progress) ?? null)
+        : null,
     [notebook],
   );
-  const progress = useYMap<ReadingProgress>(notebook, NOTEBOOK.progress).find(
-    ([id]) => id === documentId,
-  )?.[1];
+  const progress = useYMap<ReadingProgress>(
+    FEATURES.studyProgress ? notebook : null,
+    NOTEBOOK.progress,
+  ).find(([id]) => id === documentId)?.[1];
 
   // The board's bookmarks, and your own (on a view-only board you can't add to the board's).
   const bookmarksMap = useMemo(() => doc.getMap<ReaderBookmark>(DOC.bookmarks), [doc]);
@@ -898,7 +906,7 @@ function DocumentView(
       return;
     }
     const pick = TOOLS.find((x) => x.key === e.key.toLowerCase());
-    if (pick) setTool(pick.tool);
+    if (pick && toolAvailable(pick.tool, solo, canDraw)) setTool(pick.tool);
   };
 
   // Ctrl/⌘ + wheel (and trackpad pinch) zooms the pages, not the browser.
@@ -934,16 +942,25 @@ function DocumentView(
     query: contents === 'search' ? query : undefined,
     lasers: lasersOn(n),
     onSize,
-    onAdd: (m: NewMark) => {
-      const id = marks.add(n, m, visibility);
-      if (id && visibility === 'me' && canDraw && !privateHint.current) {
-        privateHint.current = true;
-        toast.message('Only you see this mark', {
-          description: 'It’s in your own notebook. Switch to “Everyone” to share marks.',
-        });
-      }
-      return id;
-    },
+    onAdd:
+      !canDraw && !FEATURES.privateNotes
+        ? undefined
+        : (m: NewMark) => {
+            const id = marks.add(n, m, FEATURES.privateNotes ? visibility : 'everyone');
+            if (
+              FEATURES.privateNotes &&
+              id &&
+              visibility === 'me' &&
+              canDraw &&
+              !privateHint.current
+            ) {
+              privateHint.current = true;
+              toast.message('Only you see this mark', {
+                description: 'It’s in your own notebook. Switch to “Everyone” to share marks.',
+              });
+            }
+            return id;
+          },
     onMissingText: fillText,
     highlightColor: colors.highlight,
     onRemove: marks.remove,
@@ -1063,7 +1080,7 @@ function DocumentView(
         right={
           <>
             {!mobile && room?.controls}
-            {onReadTogether && (
+            {FEATURES.readingRooms && onReadTogether && (
               <Button size="sm" variant="outline" className="mr-1" onClick={onReadTogether}>
                 <Users /> <span className="hidden sm:inline">Read together</span>
               </Button>
@@ -1124,24 +1141,26 @@ function DocumentView(
               onRemove={(id) => bookmarkMap(id)?.delete(id)}
               read={progress?.read ?? ''}
               notes={
-                <NotesTab
-                  title={meta.name}
-                  marks={marks.all}
-                  privateIds={marks.privateIds}
-                  meId={meId}
-                  onOpen={(id, n) => {
-                    goTo(n);
-                    const m = marks.all.find(([k]) => k === id)?.[1];
-                    const y = m?.rects?.[0]?.[1] ?? 0;
-                    // Bring the highlight itself into view, then open its card.
-                    if (mode === 'scroll')
-                      requestAnimationFrame(() =>
-                        scrollToPage(n, Math.max(0, (y - 60) / sizeOf(n).h)),
-                      );
-                    setPicked({ id, page: n });
-                    if (mobile) setContents(null);
-                  }}
-                />
+                (FEATURES.privateNotes || !solo) && (
+                  <NotesTab
+                    title={meta.name}
+                    marks={marks.all}
+                    privateIds={marks.privateIds}
+                    meId={meId}
+                    onOpen={(id, n) => {
+                      goTo(n);
+                      const m = marks.all.find(([k]) => k === id)?.[1];
+                      const y = m?.rects?.[0]?.[1] ?? 0;
+                      // Bring the highlight itself into view, then open its card.
+                      if (mode === 'scroll')
+                        requestAnimationFrame(() =>
+                          scrollToPage(n, Math.max(0, (y - 60) / sizeOf(n).h)),
+                        );
+                      setPicked({ id, page: n });
+                      if (mobile) setContents(null);
+                    }}
+                  />
+                )
               }
               cards={
                 <CardsTab
@@ -1203,7 +1222,9 @@ function DocumentView(
                   setZoom((z) => [...ZOOMS].reverse().find((v) => v < z - 0.001) ?? z)
                 }
                 onZoomFit={() => setZoom(1)}
-                visibility={MARKING.includes(tool) && !solo ? visibility : null}
+                visibility={
+                  FEATURES.privateNotes && MARKING.includes(tool) && !solo ? visibility : null
+                }
                 solo={solo}
                 onVisibility={setVisibility}
               />
@@ -1287,7 +1308,7 @@ function Toolbar({
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-2">
       <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl border bg-card/95 p-1 shadow-lg backdrop-blur">
         <fieldset className="flex items-center gap-0.5" aria-label="Reading tools">
-          {TOOLS.filter((t) => !(solo && t.tool === 'laser')).map((t) => (
+          {TOOLS.filter((t) => toolAvailable(t.tool, solo, canDraw)).map((t) => (
             <IconButton
               key={t.tool}
               side="top"

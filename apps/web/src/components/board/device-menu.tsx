@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES } from '@mentroo/shared/constants';
 import { Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -64,8 +65,8 @@ export function DeviceMenu({ call, state }: { call: BoardCall; state: CallState 
           variant="ghost"
           size="icon"
           className="size-9"
-          aria-label="Microphone and camera"
-          title="Microphone and camera"
+          aria-label={FEATURES.videoCalls ? 'Microphone and camera' : 'Microphone'}
+          title={FEATURES.videoCalls ? 'Microphone and camera' : 'Microphone'}
         >
           <Settings2 />
         </Button>
@@ -86,25 +87,29 @@ export function DeviceMenu({ call, state }: { call: BoardCall; state: CallState 
         ) : (
           <p className="px-2 py-1.5 text-muted-foreground text-xs">No microphone found</p>
         )}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Camera</DropdownMenuLabel>
-        {!state.camId ? (
-          <p className="px-2 py-1.5 text-muted-foreground text-xs">
-            {cams.length
-              ? 'You joined without a camera. Leave and join again to use one.'
-              : 'No camera found'}
-          </p>
-        ) : (
-          <DropdownMenuRadioGroup
-            value={state.camId}
-            onValueChange={(id) => void pick('video', id)}
-          >
-            {cams.map((d, i) => (
-              <DropdownMenuRadioItem key={d.deviceId} value={d.deviceId} disabled={busy}>
-                <span className="truncate">{name(d, i, 'Camera')}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
+        {FEATURES.videoCalls && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Camera</DropdownMenuLabel>
+            {!state.camId ? (
+              <p className="px-2 py-1.5 text-muted-foreground text-xs">
+                {cams.length
+                  ? 'You joined without a camera. Leave and join again to use one.'
+                  : 'No camera found'}
+              </p>
+            ) : (
+              <DropdownMenuRadioGroup
+                value={state.camId}
+                onValueChange={(id) => void pick('video', id)}
+              >
+                {cams.map((d, i) => (
+                  <DropdownMenuRadioItem key={d.deviceId} value={d.deviceId} disabled={busy}>
+                    <span className="truncate">{name(d, i, 'Camera')}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            )}
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

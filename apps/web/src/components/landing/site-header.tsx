@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES } from '@mentroo/shared/constants';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components/logo';
@@ -9,9 +10,15 @@ import { cn } from '@/lib/utils';
 import { useSignedIn } from './use-signed-in';
 
 const NAV = [
+  ...(!FEATURES.audiencePages ? [['Try it', '/#try']] : []),
   ['Features', '/#features'],
-  ['Compare', '/#compare'],
-  ['Use cases', '/#who'],
+  ['My Page', '/#my-page'],
+  ...(FEATURES.audiencePages
+    ? [
+        ['Compare', '/#compare'],
+        ['Use cases', '/#who'],
+      ]
+    : []),
   ['FAQ', '/#faq'],
 ] as const;
 
@@ -35,7 +42,7 @@ export function SiteHeader() {
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-4">
         <Logo />
-        <nav className="hidden items-center gap-7 text-muted-foreground text-sm md:flex">
+        <nav className="hidden items-center gap-4 text-muted-foreground text-sm md:flex lg:gap-7">
           {NAV.map(([label, href]) => (
             <a key={href} href={href} className="transition-colors hover:text-foreground">
               {label}
@@ -46,11 +53,15 @@ export function SiteHeader() {
           <ThemeToggle />
           {signedIn ? (
             <Button variant="outline" asChild>
-              <Link href="/dashboard">My boards</Link>
+              <Link href="/dashboard" prefetch={false}>
+                My boards
+              </Link>
             </Button>
           ) : (
-            <Button variant="ghost" asChild>
-              <Link href="/login">Sign in</Link>
+            <Button variant="outline" className="h-9 px-4" asChild>
+              <Link href="/login" prefetch={false}>
+                Sign in
+              </Link>
             </Button>
           )}
         </div>

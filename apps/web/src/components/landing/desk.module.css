@@ -1,0 +1,90 @@
+.desk {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: radial-gradient(
+    ellipse at 50% 78%,
+    color-mix(in srgb, var(--brand-fill) 17%, transparent),
+    transparent 65%
+  );
+}
+.desk::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(color-mix(in srgb, var(--foreground) 14%, transparent) 1px, transparent 1.25px)
+    center / 22px 22px;
+  mask-image: linear-gradient(transparent, black 20%, black 70%, transparent);
+}
+.left,
+.right {
+  position: absolute;
+  width: clamp(9rem, 20%, 16rem);
+}
+.left {
+  top: 20%;
+  left: 1%;
+}
+.right {
+  top: 19%;
+  right: 0;
+  width: 22%;
+}
+.tool {
+  filter: drop-shadow(2px 15px 9px rgb(49 27 16 / 16%));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tool {
+    animation: settle 680ms cubic-bezier(0.23, 1.3, 0.5, 1) both;
+    transform-origin: center;
+  }
+  .right .tool {
+    animation-delay: 80ms;
+  }
+}
+@keyframes settle {
+  from {
+    transform: translateY(-24px) rotate(-9deg);
+  }
+  to {
+    transform: none;
+  }
+}
+@media (max-width: 60rem) {
+  .left,
+  .right {
+    width: 17%;
+    top: 29%;
+  }
+  .left {
+    left: -1%;
+  }
+  .right {
+    right: -1%;
+  }
+}
+@media (max-width: 44rem) {
+  .left,
+  .right {
+    width: 19%;
+    top: 30%;
+  }
+  .left {
+    left: 0;
+  }
+  .right {
+    right: 0;
+  }
+}
+.frame {
+  border: 1px solid color-mix(in srgb, var(--foreground) 15%, transparent);
+  background: linear-gradient(165deg, var(--card), var(--muted));
+  box-shadow:
+    inset 0 2px 1px #ffffff65,
+    0 2px 0 var(--border),
+    0 5px 0 color-mix(in srgb, var(--card) 79%, var(--foreground)),
+    0 9px 10px -6px #29281736,
+    0 30px 50px -20px #29281736;
+}

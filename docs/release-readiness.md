@@ -1,5 +1,8 @@
 # Mentroo release readiness
 
+For the current whiteboard and Collections release, follow the [V1 launch review](v1-launch-review.md).
+The call-specific checks below apply when calls are enabled.
+
 Date: 11 December 2026. This follows [engineering-audit.md](engineering-audit.md) and records
 what has been done since, with evidence, and what still stands between Mentroo and a public
 launch.

@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
@@ -15,6 +16,7 @@ import type { Config } from './config';
  * locally. Objects are private; browsers get short-lived signed URLs.
  */
 export interface Storage {
+  copy(bucket: string, from: string, to: string): Promise<void>;
   put(bucket: string, key: string, body: Uint8Array, contentType: string): Promise<void>;
   /**
    * A URL to read the object for a while. `stableFor` (seconds): the same URL for that long,
@@ -57,6 +59,11 @@ export function createStorage(config: Config): Storage {
       }),
   });
   return {
+    async copy(bucket, from, to) {
+      await client.send(
+        new CopyObjectCommand({ Bucket: bucket, Key: to, CopySource: `${bucket}/${from}` }),
+      );
+    },
     async put(bucket, key, body, contentType) {
       await client.send(
         new PutObjectCommand({

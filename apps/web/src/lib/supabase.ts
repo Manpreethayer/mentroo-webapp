@@ -11,18 +11,19 @@ export function supabase(): SupabaseClient {
   return client;
 }
 
-export async function accessToken(): Promise<string | null> {
+export async function accessToken(expectedUserId?: string): Promise<string | null> {
   const { data } = await supabase().auth.getSession();
+  // A delayed autosave or reconnect must never borrow another account's token.
+  if (expectedUserId && data.session?.user.id !== expectedUserId) return null;
   return data.session?.access_token ?? null;
 }
 
-/**
- * A session for someone without an account (Supabase anonymous sign-in). Used by "Start a
- * session" on the landing page and by people opening an invite link. Needs a Turnstile token.
- */
-export async function ensureGuestSession(captchaToken: string | null) {
+// A guest opening a board from a collection is already signed in. Only
+// request verification when we actually need to create a guest session.
+export async function ensureGuestSession(getToken: () => Promise<string | null>) {
   const { data } = await supabase().auth.getSession();
   if (data.session) return data.session;
+  const captchaToken = await getToken();
   const { data: signed, error } = await supabase().auth.signInAnonymously({
     options: captchaToken ? { captchaToken } : {},
   });

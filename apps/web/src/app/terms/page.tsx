@@ -1,96 +1,126 @@
 import type { Metadata } from 'next';
 import { LegalPage } from '@/components/landing/legal-page';
-import { LEGAL } from '@/lib/legal';
 
 export const metadata: Metadata = {
-  title: 'Terms',
-  description: 'The rules for using Mentroo, in plain English.',
+  title: 'Terms of Service',
+  description: 'Rules for using Mentroo, sharing work and managing an account.',
   alternates: { canonical: '/terms' },
 };
 
-const mail = `mailto:${LEGAL.contact}`;
-
-export default function Terms() {
+export default function Page() {
   return (
     <LegalPage
-      title="Terms"
-      intro="These terms are the agreement between you and Mentroo when you use it. We’ve kept them short and plain. By using Mentroo, you agree to them."
+      title="Terms of Service"
+      intro="These terms apply when you use Mentroo to draw, collaborate or publish a page. Please read them together with our Acceptable Use Policy."
     >
       <section>
-        <h2>Your account</h2>
+        <h2>Who can use Mentroo</h2>
         <p>
-          You can use Mentroo on your device without an account. To share boards, call and record,
-          you sign in with your email. Keep access to your email safe: anyone who can read it can
-          sign in as you.
+          You must be at least 18 and able to enter into this agreement. This includes using device
+          boards and joining as a guest. If you represent an organisation, you must have permission
+          to bind it. Do not create an account on behalf of a child or give someone else access to
+          your sign-in codes.
+        </p>
+        <p>
+          You can draw locally without an account. Signing in or joining as a guest requires
+          accepting these terms and the <a href="/acceptable-use">Acceptable Use Policy</a>. Our{' '}
+          <a href="/privacy">Privacy Notice</a> explains how we handle your data. If you disagree,
+          stop using the service. You can still contact us or ask for your data to be deleted.
         </p>
       </section>
-
       <section>
-        <h2>Your content is yours</h2>
+        <h2>Your account and device</h2>
         <p>
-          You own what you draw, write, record and upload. You give us permission to store it, and
-          to show and send it to the people you share it with, only so that Mentroo works. We don’t
-          use it for anything else.
+          Protect your device and email. Anyone with access to your inbox may be able to sign in.
+          Sign out on shared devices and tell us promptly about unexpected access. Device boards
+          stay in that browser and can be seen by others using the same browser profile. Export
+          important work before clearing browser data or changing devices.
         </p>
       </section>
-
       <section>
-        <h2>Using Mentroo fairly</h2>
-        <p>Please don’t use Mentroo to:</p>
-        <ul>
-          <li>
-            upload or share material you don’t have the right to share, such as a book you didn’t
-            write and can’t share;
-          </li>
-          <li>
-            record people without telling them, or where the law requires their consent and you
-            don’t have it;
-          </li>
-          <li>harass, threaten or harm anyone, or share anything illegal;</li>
-          <li>break, overload or get around the limits and security of Mentroo.</li>
-        </ul>
+        <h2>Your work and our permission to use it</h2>
         <p>
-          If you host a board, you’re responsible for who you invite and for telling them when you
-          record.
+          You keep the rights you have in your drawings, text, photos and other uploads. You must
+          have the rights and permissions to use and share them, including any personal information
+          you include.
+        </p>
+        <p>
+          You give us a non-exclusive, worldwide, royalty-free licence to host, reproduce, format,
+          transmit and display your work through our service providers as needed to operate, secure
+          and deliver Mentroo. This includes preview images, collaboration, public pages and copies
+          you authorise. This permission ends when we erase the work, except for lawful retention,
+          backups and copies already authorised. Mentroo retains its rights in its software, design
+          and branding.
         </p>
       </section>
-
       <section>
-        <h2>Copyright complaints</h2>
+        <h2>Sharing, publishing and copies</h2>
         <p>
-          If you believe something on Mentroo infringes your copyright, write to{' '}
-          <a href={mail}>{LEGAL.contact}</a> with what it is, where it is, and how you own the
-          rights. We’ll look into it promptly and remove it if it infringes. We close the accounts
-          of people who infringe repeatedly.
+          Choose who can view or edit your boards. Anyone with a working public invite link or QR
+          code may pass it on. Collection access covers boards added later. Resetting a link does
+          not cancel direct email invitations or separate access through another share.
+        </p>
+        <p>
+          Publishing My Page makes visible profile details and featured work public. People can save
+          or redistribute what they see. Unpublishing cannot recall screenshots, downloaded files or
+          search previews.
+        </p>
+        <p>
+          Cloning is off by default. Enabling it allows eligible users to keep and edit an
+          independent copy, including its images. They retain that copy if you disable cloning,
+          unpublish or delete the original. Copying does not transfer ownership of someone else’s
+          rights.
         </p>
       </section>
-
       <section>
-        <h2>The service</h2>
+        <h2>Links and acceptable use</h2>
         <p>
-          We work hard to keep Mentroo running and your work safe, but we can’t promise it will
-          always be available or free of mistakes. Mentroo is provided as it is. Keep copies of
-          anything you can’t afford to lose: you can export boards and back up your device.
-        </p>
-        <p>
-          As far as the law allows, we aren’t liable for indirect losses, or for losses caused by
-          content other people share with you.
+          Follow our <a href="/acceptable-use">usage rules</a>. We may retrieve public links to
+          prepare previews. A preview is not an endorsement. Third-party services control their own
+          content, charges and privacy practices. You can{' '}
+          <a href="/report-abuse">report harmful content or copyright concerns</a>.
         </p>
       </section>
-
       <section>
-        <h2>Ending</h2>
+        <h2>Availability and changes</h2>
         <p>
-          You can stop using Mentroo and delete your account at any time. We may suspend or close an
-          account that breaks these terms, and will tell you why unless the law prevents it.
+          Mentroo may change features and storage limits. We will give reasonable advance notice of
+          material changes when possible. We will explain any paid offering separately and ask you
+          to opt in before charging you. We may interrupt service for maintenance, security or legal
+          reasons. Keep your own backups.
         </p>
       </section>
-
       <section>
-        <h2>Changes and contact</h2>
+        <h2>Suspension and leaving</h2>
         <p>
-          If we change these terms in a way that matters, we’ll tell you before the change takes
-          effect. Questions: <a href={mail}>{LEGAL.contact}</a>.
+          We may restrict content, revoke access or close accounts for serious or repeated
+          violations, including repeat copyright infringement, or to protect others or comply with
+          law. We will explain the decision when permitted and safe. You can{' '}
+          <a href="/report-abuse">ask for review</a>. You can stop using Mentroo or delete your
+          account in account settings. Our privacy notice explains what happens to copies and
+          backups.
+        </p>
+      </section>
+      <section>
+        <h2>Liability and disputes</h2>
+        <p>
+          To the extent permitted by law, we provide Mentroo as available without a guarantee of
+          uninterrupted or error-free service. We exclude liability for indirect or consequential
+          loss and for third-party content to the extent the law allows. Nothing here limits
+          non-waivable consumer rights or liability that cannot legally be excluded.
+        </p>
+        <p>
+          Please contact us first if something goes wrong. Indian law governs these terms, subject
+          to mandatory protections in your jurisdiction. You may bring a dispute before a court or
+          consumer forum with jurisdiction. If one provision is unenforceable, the rest still apply.
+        </p>
+      </section>
+      <section>
+        <h2>Updates</h2>
+        <p>
+          We will give notice of material changes in the app or by email and request fresh
+          acceptance for an updated agreement before continued cloud use. You may decline and
+          request deletion.
         </p>
       </section>
     </LegalPage>

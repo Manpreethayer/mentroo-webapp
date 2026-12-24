@@ -24,5 +24,10 @@ export default defineConfig({
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] }, grepInvert: /@phone/ },
     { name: 'phone', use: { ...devices['Pixel 7'] }, grep: /@phone/ },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'], permissions: [], launchOptions: { args: [] } },
+      grep: /@webkit/,
+    },
   ],
 });

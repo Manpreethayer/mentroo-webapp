@@ -1,3 +1,5 @@
+import { fitsText, LIMITS, truncateText } from '@mentroo/shared/constants';
+
 /**
  * Mentroo on this device: boards and books kept in this browser, with no account and no server.
  * Private, and they work offline. Board drawings and book notebooks are Yjs docs saved with
@@ -8,14 +10,30 @@
  * device, not to an account.
  */
 
+function boardTitle(value: string) {
+  const title = value.trim();
+  if (!title || !fitsText(title, LIMITS.boardTitle))
+    throw new Error(`Use a name of 1–${LIMITS.boardTitle} characters.`);
+  return title;
+}
+
 const DB = 'mentroo-local';
-const VERSION = 1;
+const VERSION = 2;
+
+export interface LocalCollection {
+  id: string;
+  title: string;
+  // A partial move can be retried without splitting the remaining boards into another folder.
+  destination?: { userId: string; id: string };
+}
 
 export interface LocalBoard {
+  collectionId?: string | null;
   id: string;
   title: string;
   createdAt: number;
   updatedAt: number;
+  openedAt?: number;
   /** A small picture of the drawing, for its card. */
   preview?: Blob;
 }
@@ -45,12 +63,24 @@ function db() {
     const req = indexedDB.open(DB, VERSION);
     req.onupgradeneeded = () => {
       const d = req.result;
+      d.createObjectStore('collections', { keyPath: 'id' });
+      if (d.objectStoreNames.contains('boards')) return;
       d.createObjectStore('boards', { keyPath: 'id' });
       d.createObjectStore('books', { keyPath: 'id' });
       // Board images (`<boardId>/<fileId>`) and book PDFs (`book/<bookId>`).
       d.createObjectStore('files', { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => {
+      opening = null;
+      reject(new Error('Close older Mentroo tabs and reload to update storage.'));
+    };
+    req.onsuccess = () => {
+      req.result.onversionchange = () => {
+        req.result.close();
+        opening = null;
+      };
+      resolve(req.result);
+    };
     req.onerror = () => {
       opening = null;
       reject(req.error);
@@ -71,7 +101,13 @@ async function run<T>(
   fn: (s: IDBObjectStore) => IDBRequest<T>,
 ) {
   const tx = (await db()).transaction(store, mode);
-  return done(fn(tx.objectStore(store)));
+  const request = fn(tx.objectStore(store));
+  if (mode === 'readonly') return done(request);
+  // Request success can precede a transaction abort, e.g. on a full device.
+  return new Promise<T>((resolve, reject) => {
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 /* ---------------------------------------------------------------- changes */
@@ -119,34 +155,160 @@ export async function storageUse() {
 
 /* ---------------------------------------------------------------- boards */
 
-export async function listBoards() {
-  const all = await run<LocalBoard[]>('boards', 'readonly', (s) => s.getAll());
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+export const listCollections = () =>
+  run<LocalCollection[]>('collections', 'readonly', (s) => s.getAll());
+export const getCollection = (id: string) =>
+  run<LocalCollection | undefined>('collections', 'readonly', (s) => s.get(id));
+export async function saveCollection(c: LocalCollection) {
+  c = { ...c, title: boardTitle(c.title) };
+  await run('collections', 'readwrite', (s) => s.put(c));
+  changed();
+  return c;
+}
+export async function createCollection(title: string) {
+  void keepStorage();
+  return saveCollection({ id: crypto.randomUUID(), title });
 }
 
-export const getBoard = (id: string) =>
-  run<LocalBoard | undefined>('boards', 'readonly', (s) => s.get(id));
-
-export async function createBoard(title = 'Untitled board') {
-  const now = Date.now();
-  const board: LocalBoard = { id: crypto.randomUUID(), title, createdAt: now, updatedAt: now };
-  await run('boards', 'readwrite', (s) => s.put(board));
-  void keepStorage();
+async function editLibrary(fn: (boards: IDBObjectStore, folders: IDBObjectStore) => Promise<void>) {
+  const tx = (await db()).transaction(['boards', 'collections'], 'readwrite');
+  const completion = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Could not save changes.'));
+  });
+  await Promise.all([completion, fn(tx.objectStore('boards'), tx.objectStore('collections'))]);
   changed();
+}
+
+// Some WebKit sessions accept IndexedDB writes but reject Blob values. Keep the
+// normal zero-copy path, and retry failed preview transactions with encoded bytes.
+type StoredBoard = Omit<LocalBoard, 'preview'> & {
+  preview?: Blob | { bytes: ArrayBuffer; type: string };
+};
+
+function readBoard({ preview, ...board }: StoredBoard): LocalBoard {
+  return {
+    ...board,
+    preview:
+      preview && !(preview instanceof Blob)
+        ? new Blob([preview.bytes], { type: preview.type })
+        : preview,
+  };
+}
+
+let usePreviewBytes = false;
+async function writePreviews<T extends { preview?: Blob }>(
+  items: T[],
+  write: (rows: (Omit<T, 'preview'> & Pick<StoredBoard, 'preview'>)[]) => Promise<void>,
+) {
+  if (!items.some((item) => item.preview)) return write(items);
+  if (!usePreviewBytes) {
+    try {
+      return await write(items);
+    } catch (error) {
+      if (
+        !(error instanceof DOMException) ||
+        !['UnknownError', 'DataCloneError'].includes(error.name)
+      )
+        throw error;
+    }
+  }
+  // Finish conversion before opening the transaction so it stays active.
+  const rows = await Promise.all(
+    items.map(async ({ preview, ...item }) => ({
+      ...item,
+      preview: preview && { bytes: await preview.arrayBuffer(), type: preview.type },
+    })),
+  );
+  await write(rows);
+  usePreviewBytes = true;
+}
+
+// Publish all metadata together only after the drawings and files have been saved.
+export function publishCopies(items: LocalBoard[], folder?: LocalCollection) {
+  const copies = items.map((item) => ({ ...item, title: boardTitle(item.title) }));
+  if (folder) folder = { ...folder, title: boardTitle(folder.title) };
+  return writePreviews(copies, (rows) =>
+    editLibrary(async (boards, folders) => {
+      if (folder) folders.add(folder);
+      for (const b of rows) boards.add(b);
+    }),
+  );
+}
+
+export async function deleteCollection(id: string, onlyIfEmpty = false) {
+  await editLibrary(async (boards, folders) => {
+    const all: StoredBoard[] = await done(boards.getAll());
+    for (const b of all) {
+      if (b.collectionId !== id) continue;
+      if (onlyIfEmpty) return;
+      boards.put({ ...b, collectionId: null });
+    }
+    folders.delete(id);
+  });
+}
+
+/** Recent sorts by last open and doesn't need to decode or retain any artwork. */
+export async function listBoardMetadata() {
+  const all = await run<StoredBoard[]>('boards', 'readonly', (s) => s.getAll());
+  return all.map(({ preview: _, ...board }) => board);
+}
+
+export async function listBoards() {
+  const all = await run<StoredBoard[]>('boards', 'readonly', (s) => s.getAll());
+  return all.sort((a, b) => b.updatedAt - a.updatedAt).map(readBoard);
+}
+
+export async function getBoard(id: string) {
+  const board = await run<StoredBoard | undefined>('boards', 'readonly', (s) => s.get(id));
+  return board && readBoard(board);
+}
+
+/** Opening a device board brings its shortcut back without changing its edit date. */
+export function markBoardOpened(id: string) {
+  return editLibrary(async (boards) => {
+    const board = await done(boards.get(id));
+    if (board) boards.put({ ...board, openedAt: Date.now() });
+  });
+}
+
+export async function createBoard(title = 'Untitled board', collectionId?: string) {
+  const now = Date.now();
+  const board: LocalBoard = {
+    id: crypto.randomUUID(),
+    title: boardTitle(title),
+    collectionId,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await editLibrary(async (boards, folders) => {
+    if (collectionId && !(await done(folders.getKey(collectionId))))
+      throw new Error('Collection no longer available.');
+    boards.put(board);
+  });
+  void keepStorage();
   return board;
 }
 
 /** Put a board as it is (restoring from a backup). */
 export async function saveBoard(board: LocalBoard) {
-  await run('boards', 'readwrite', (s) => s.put(board));
+  await writePreviews([board], async ([row]) => {
+    await run('boards', 'readwrite', (s) => s.put(row));
+  });
   changed();
 }
 
 export async function updateBoard(id: string, patch: Partial<Omit<LocalBoard, 'id'>>) {
-  const board = await getBoard(id);
-  if (!board) return;
-  await run('boards', 'readwrite', (s) => s.put({ ...board, updatedAt: Date.now(), ...patch }));
-  changed();
+  if (patch.title !== undefined) patch = { ...patch, title: boardTitle(patch.title) };
+  await writePreviews([patch], ([row]) =>
+    editLibrary(async (boards, folders) => {
+      const board = await done(boards.get(id));
+      if (!board) return;
+      if (patch.collectionId && !(await done(folders.getKey(patch.collectionId))))
+        throw new Error('Collection no longer available.');
+      boards.put({ ...board, updatedAt: Date.now(), ...row });
+    }),
+  );
 }
 
 export async function deleteBoard(id: string) {
@@ -196,7 +358,7 @@ export async function addBook(file: File, info: { pages: number; cover: Blob | n
   const now = Date.now();
   const book: LocalBook = {
     id: crypto.randomUUID(),
-    name: file.name.replace(/\.pdf$/i, '').slice(0, 120) || 'Untitled',
+    name: truncateText(file.name.replace(/\.pdf$/i, '').trim(), LIMITS.documentName) || 'Untitled',
     pages: info.pages,
     bytes: file.size,
     createdAt: now,

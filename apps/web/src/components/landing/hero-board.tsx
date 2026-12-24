@@ -1,3 +1,4 @@
+import { FEATURES } from '@mentroo/shared/constants';
 import {
   ArrowRight,
   Circle,
@@ -58,7 +59,7 @@ export function HeroBoard({ className, children }: { className?: string; childre
         </div>
         <div className="flex items-center gap-1.5">
           <span className="hidden items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 text-muted-foreground text-xs md:inline-flex">
-            <CloudCheck className="size-3.5 text-brand" /> Saved
+            <CloudCheck className="size-3.5 text-cloud" /> Saved
           </span>
           <span className="flex -space-x-1.5">
             {[
@@ -78,13 +79,19 @@ export function HeroBoard({ className, children }: { className?: string; childre
           <span className="hidden items-center gap-1 rounded-lg border bg-card px-2 py-1.5 text-xs md:inline-flex">
             <Presentation className="size-3.5" /> Present
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 font-medium text-xs tabular-nums">
-            <span className="relative flex size-2">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-destructive opacity-60" />
-              <span className="relative inline-flex size-2 rounded-full bg-destructive" />
+          {FEATURES.recordings ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 font-medium text-xs tabular-nums">
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-destructive opacity-60" />
+                <span className="relative inline-flex size-2 rounded-full bg-destructive" />
+              </span>
+              12:04
             </span>
-            12:04
-          </span>
+          ) : (
+            <span className="rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground text-xs">
+              Share
+            </span>
+          )}
         </div>
       </div>
 
@@ -97,7 +104,7 @@ export function HeroBoard({ className, children }: { className?: string; childre
           strokeLinecap="round"
           strokeLinejoin="round"
           role="img"
-          aria-label="A Mentroo board in use: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer, two people on the call, and the recording timer."
+          aria-label="A Mentroo board in use: a hand-drawn plan from Idea to Launch, a collaborator's cursor and laser pointer."
         >
           {/* Idea */}
           <path
@@ -260,19 +267,25 @@ export function HeroBoard({ className, children }: { className?: string; childre
         </svg>
 
         {/* The call, as in the app. */}
-        <div className="absolute right-3 bottom-3 hidden flex-col gap-2 sm:flex">
-          <CallTile name="Sam" color={SAM} talking />
-          <CallTile name="You" color="hsl(250, 100%, 83%)" />
-        </div>
-        <div className="absolute bottom-3 left-3 hidden items-center gap-1 rounded-xl border bg-card p-1 shadow-sm sm:flex">
-          <span className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground">
-            <Mic className="size-3.5" />
-          </span>
-          <span className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground">
-            <Video className="size-3.5" />
-          </span>
-          <span className="px-1.5 text-muted-foreground text-xs">100%</span>
-        </div>
+        {FEATURES.audioCalls && (
+          <>
+            <div className="absolute right-3 bottom-3 hidden flex-col gap-2 sm:flex">
+              <CallTile name="Sam" color={SAM} talking />
+              <CallTile name="You" color="hsl(250, 100%, 83%)" />
+            </div>
+            <div className="absolute bottom-3 left-3 hidden items-center gap-1 rounded-xl border bg-card p-1 shadow-sm sm:flex">
+              <span className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground">
+                <Mic className="size-3.5" />
+              </span>
+              {FEATURES.videoCalls && (
+                <span className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground">
+                  <Video className="size-3.5" />
+                </span>
+              )}
+              <span className="px-1.5 text-muted-foreground text-xs">100%</span>
+            </div>
+          </>
+        )}
         {children}
       </div>
     </div>

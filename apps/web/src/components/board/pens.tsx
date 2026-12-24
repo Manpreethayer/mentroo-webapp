@@ -1,28 +1,44 @@
-/*
- * The dock's drawing tools as objects: a fine pen, a broad marker and an eraser, drawn upright.
- * Barrels use the theme's card and border colours; the nibs take the ink colour they'll draw
- * with. Each is 24×60 and meant to peek out of the dock, rising when chosen.
- */
+import { useId } from 'react';
+
+/** A bevel and a reflection, shared by the tools. No bitmap assets or animation loop. */
+function Barrel({ x, y, color }: { x: number; y: number; color: string }) {
+  const id = useId();
+  const width = 24 - 2 * x;
+  return (
+    <>
+      <defs>
+        <linearGradient id={id}>
+          <stop stopColor="#15181e" stopOpacity=".18" />
+          <stop offset=".24" stopColor="white" stopOpacity=".36" />
+          <stop offset=".48" stopColor="white" stopOpacity="0" />
+          <stop offset="1" stopColor="#15181e" stopOpacity=".27" />
+        </linearGradient>
+      </defs>
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={64 - y}
+        rx="3"
+        fill={color}
+        stroke="#15181e"
+        strokeOpacity=".16"
+      />
+      <rect x={x} y={y} width={width} height={64 - y} rx="3" fill={`url(#${id})`} />
+    </>
+  );
+}
 
 export function PenArt({ ink }: { ink: string }) {
   return (
     <svg viewBox="0 0 24 60" className="h-full w-full" aria-hidden="true">
-      {/* nib */}
-      <path d="M12 2 L9 13 H15 Z" fill={ink} />
-      {/* cone */}
-      <path d="M9 13 L6.5 22 H17.5 L15 13 Z" fill="var(--muted)" stroke="var(--border)" />
-      {/* barrel */}
-      <rect
-        x="6.5"
-        y="22"
-        width="11"
-        height="40"
-        rx="2.5"
-        fill="var(--card)"
-        stroke="var(--border)"
-      />
-      {/* band in the ink colour */}
-      <rect x="6.5" y="27" width="11" height="3" fill={ink} />
+      <path d="M5 21 11 3Q12 0 13 3L19 21Z" fill="#ffdeb2" stroke="#87542d" strokeOpacity=".35" />
+      <path d="M12 3 19 21H15Z" fill="#cd874a" opacity=".55" />
+      <path d="M9.5 8 11 3Q12 0 13 3L14.5 8Z" fill={ink} />
+      <Barrel x={5} y={18} color="#ffb520" />
+      <path d="M9 21V61" stroke="#ffe18b" strokeWidth="1.5" />
+      <path d="M15.5 21V61" stroke="#c4710b" strokeWidth="1.5" opacity=".55" />
+      <rect x="5" y="34" width="14" height="6" fill={ink} />
     </svg>
   );
 }
@@ -30,30 +46,19 @@ export function PenArt({ ink }: { ink: string }) {
 export function MarkerArt({ ink }: { ink: string }) {
   return (
     <svg viewBox="0 0 24 60" className="h-full w-full" aria-hidden="true">
-      {/* chisel tip */}
-      <path d="M8 4 L16 1 V12 H8 Z" fill={ink} opacity="0.85" />
-      {/* collar */}
-      <rect
-        x="5.5"
-        y="12"
-        width="13"
-        height="6"
-        rx="1"
-        fill="var(--muted)"
-        stroke="var(--border)"
+      <path d="M7 6 17 2V16H7Z" fill={ink} />
+      <path d="M9 6V13" stroke="white" strokeOpacity=".4" strokeWidth="1.5" />
+      <Barrel x={5} y={13} color="#575965" />
+      <Barrel x={2.5} y={19} color="#f9f8f5" />
+      <rect x="2.5" y="24" width="19" height="11" fill={ink} />
+      <path d="M6 24V35" stroke="white" strokeOpacity=".28" strokeWidth="3" />
+      <path
+        d="M8 42h8m-8 4h8"
+        stroke="#15181e"
+        strokeOpacity=".34"
+        strokeWidth="1.5"
+        strokeLinecap="round"
       />
-      {/* barrel */}
-      <rect
-        x="4"
-        y="18"
-        width="16"
-        height="44"
-        rx="3.5"
-        fill="var(--card)"
-        stroke="var(--border)"
-      />
-      {/* label in the ink colour */}
-      <rect x="4" y="24" width="16" height="9" fill={ink} opacity="0.85" />
     </svg>
   );
 }
@@ -61,22 +66,18 @@ export function MarkerArt({ ink }: { ink: string }) {
 export function EraserArt() {
   return (
     <svg viewBox="0 0 24 60" className="h-full w-full" aria-hidden="true">
-      {/* the rubber block, worn round at the top from use */}
-      <path d="M4 26 V11 Q4 4 11 3.5 Q20 3 20 10 V26 Z" fill="oklch(0.8 0.09 12)" />
-      {/* its shaded side, so it reads as a block */}
-      <path d="M16 26 V4.6 Q20 5.6 20 10 V26 Z" fill="oklch(0.7 0.11 12)" />
-      {/* the paper sleeve, with a coloured band */}
-      <rect
-        x="3.5"
-        y="20"
-        width="17"
-        height="42"
-        rx="2"
-        fill="var(--card)"
-        stroke="var(--border)"
+      <path d="M3 26V12Q3 4 10 4H16Q21 4 21 10V26Z" fill="#ff97a5" />
+      <path d="M16 26V4Q21 4 21 10V26Z" fill="#d9637d" />
+      <path
+        d="M6 14V11Q6 7 11 7"
+        fill="none"
+        stroke="#ffced4"
+        strokeWidth="2"
+        strokeLinecap="round"
       />
-      <rect x="3.5" y="25" width="17" height="5" fill="var(--brand)" opacity="0.85" />
-      <rect x="3.5" y="32" width="17" height="1.5" fill="var(--brand)" opacity="0.45" />
+      <Barrel x={2} y={21} color="#f5f2ec" />
+      <path d="M2 29H22" stroke="#8665db" strokeWidth="6" />
+      <path d="M2 35H22" stroke="#8665db" strokeWidth="2" />
     </svg>
   );
 }

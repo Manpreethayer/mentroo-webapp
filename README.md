@@ -1,5 +1,150 @@
 # Mentroo
 
+## V1 release
+
+See the [V1 launch review](docs/v1-launch-review.md) for local results and outstanding checks before public access.
+
+V1 opens a private whiteboard in the browser. Sign in to move it to an account, invite
+participants by email or link and present live. Guests can join without creating an account.
+**Boards** lists all your boards, including boards in collections. **Collections** has its
+own sidebar entry and mobile shortcut. Both have a **Shared with me** tab. Direct invites
+appear under Boards and shared groups under Collections.
+
+Use **Collections → New collection** to group boards. A board can belong to one
+collection. Moving a device collection into your account keeps it private.
+
+### Sharing boards and collections
+
+The avatar group shows people currently on a board. Only the owner can open **Share**
+to see **People with access**, invite an email address as a Viewer or Editor, change
+roles or remove an invitation. Invitations stay pending until the recipient signs in
+with that email address and opens Mentroo. They can then use **Shared with me**.
+
+New items start **Restricted**. Copying this link gives someone a sign-in shortcut.
+**Anyone with the link** enables a guest link and a downloadable **QR card**. The
+default role is Viewer. Changing the link role updates live sessions and keeps the QR
+code valid. Link visits are remembered until the visitor leaves or the link expires.
+They do not appear in the invitation list. A named role takes precedence over a link on
+the same item. A collection grants access to all current and future boards. If someone
+has both board and collection access, either Editor role lets them draw.
+
+Under **Access settings**, **Reset link** replaces the URL and QR code. Resetting or
+restricting the link ends link-only access, including on open boards. Email invitations
+remain valid. Removing a named invitation leaves other access paths available, including
+an active link. **Revoke all access** removes invitations, expires links and disables
+cloning. On a board this also requires confirming removal from a shared collection.
+Revoking a collection leaves direct board access intact. Deleting a collection keeps
+the boards. Public portfolio listings and existing copies are independent.
+
+Apply migrations through `0019_agreements.sql` before deploying the API, collaboration and web
+changes together. Existing sessions need to review the current terms. Do not seed approvals.
+Follow the [security and privacy runbook](docs/security-and-privacy.md) before opening QA or
+promoting a reviewed policy revision to production. Migration 0017 preserves existing board links and their previous drawing setting.
+Existing participants are treated as link visitors. Keep Supabase email confirmation
+enabled. Set `WEB_URL`, `INVITE_SMTP_URL` and `INVITE_FROM` on the API for hosted delivery.
+Use an SMTP account with TLS and a verified sender. Development uses local Mailpit
+on port 55325. If delivery fails, the invitation remains valid and Share offers a
+sign-in link to pass along. This link contains no access token.
+
+### Transactional email
+
+Edit `apps/api/src/email.ts` and run `pnpm email:render` to regenerate the Supabase
+verification template and preview board, collection and verification emails locally.
+The sample code is fictional. Start the web server to load the logo in previews.
+Copy `supabase/templates/otp.html` to `modules/supabase-project/templates/otp.html`
+in the infrastructure repository before applying Terraform. Restart local Supabase
+with its data volumes preserved to reload changed Auth templates.
+
+Hosted API invitations use the same verified SendGrid sender as Supabase. Terraform
+stores the SMTP URL in Secrets Manager and passes it only to the API. Deploy a new
+API task after changing SMTP settings. Check the HTML and plain-text versions of a
+test invitation and confirm its button opens the intended item after sign-in.
+
+### Copies
+
+**Duplicate** makes an independent copy of your own board or collection. It works on this
+device offline too. The menu on a board or inside a collection opens the copy dialog.
+Standalone copies go to My boards, outside any collection. Collection copies include all
+active boards. Each copy has its own drawings and images, with no invitees, history or
+future updates from the original.
+
+**Clone** is off by default. The owner can enable **Allow cloning** under **Access settings** on
+a board or collection. These are independent grants. A collection
+grant covers the entire collection, including current and future boards even when their
+individual cloning switches are off. Guests must sign in to clone. Turning cloning off
+blocks future requests and leaves existing copies intact. Viewing, editing and image export are separate from cloning.
+
+**My Page** (`/dashboard/page`) is an account-only editor with private drafts.
+Publish a photo, bio, links and up to 12 featured boards or collections at `/@username`.
+In **Style**, choose a cover illustration and color theme independently. Existing profiles
+default to Valley. Pinned links appear above featured work and other links follow it.
+Drag items or use the arrow controls to reorder each group, social profiles and featured
+work. Paste a web address under **Links → Add social** to use a recognized brand icon or
+a custom label. **Show profile cards** displays labels and destinations without requesting
+external metadata. Query strings and fragments stay in the link and are omitted from its label.
+
+**My Page → Insights** shows only the signed-in owner the last 7 or 30 UTC days of activity.
+A visible public page load counts as a view. Clicks include link cards, social profiles and bio
+links. Featured board and collection clicks count as work opens. Editor previews are excluded.
+These are best-effort totals, including repeat visits and visits by the owner. The public route
+accepts only current published targets. The API stores daily counts without visitor identifiers,
+groups removed items under previous activity and prunes expired days in the cleanup job.
+
+Use **Share page** in the editor or on a published page to copy the link or download
+a personalized **Profile card** or **QR code**. Both PNGs are generated in the browser
+using the current site address and only published details. Browsers that support file
+sharing can also send the image directly to another app.
+
+**Links → Add link** accepts any public web link. New links suggest a rich card when site
+metadata is available. Choose **Compact** (title only) or **Classic** (optional description)
+before entering the URL to skip the lookup. Existing links default to Classic. Rich cards
+support custom text and thumbnails. Hidden links are excluded from the public snapshot.
+The authenticated API fetches metadata at edit time, caches it per account for ten minutes,
+and stores optimized WebP thumbnails in the private files bucket. The cleanup job checks
+both draft and published references after 24 hours before removing unused images.
+
+Anyone can view the published page without joining a board. Featured drawings reflect saved
+edits. Each publication includes the current active boards in each featured collection.
+Later additions stay off the page until you publish again. The item's cloning setting
+applies to signed-in visitors. Unpublishing keeps the username and draft.
+
+Set `NEXT_PUBLIC_APP_URL` to the canonical web origin and `NEXT_PUBLIC_API_URL` to an
+API origin reachable from browsers and the Next.js server. Public profiles, JPEG photos
+and social cards are dynamic. Keep those URLs out of offline and shared HTML caches.
+
+Apply `pnpm db:migrate` (through `0016_my_page.sql`) before rolling out the API,
+collaboration server and web app together. Run `pnpm exec playwright test e2e/collections.spec.ts e2e/copies.spec.ts e2e/images.spec.ts e2e/pages.spec.ts e2e/qr-invites.spec.ts`
+against the local stack to verify link access, live role changes and device transfers.
+
+The rest of this README also describes features that are off by default.
+
+The shared [release flags](packages/shared/src/features.ts) read `NEXT_PUBLIC_MENTROO_FEATURES`.
+Leave it unset or empty for V1. For local development set it in the shell before running
+`pnpm dev`, or use the same value in `.env` and `apps/web/.env.local`. Restart after changes.
+Use the same shell setting for Playwright. For example, to test audio and recordings together
+run `NEXT_PUBLIC_MENTROO_FEATURES=audioCalls,recordings pnpm dev`.
+
+| Flag            | Enables                                               | Requires                                                           |
+| --------------- | ----------------------------------------------------- | ------------------------------------------------------------------ |
+| `audioCalls`    | Microphone, call controls and host muting             | Cloudflare SFU and TURN settings for production                    |
+| `videoCalls`    | Cameras and video tracks                              | `audioCalls`                                                       |
+| `recordings`    | Board recording, history and playback                 | Audio is included only with calls enabled and the host in the call |
+| `books`         | PDF library, solo reading and bookmarks               | PDF storage                                                        |
+| `readingRooms`  | Read together, shared annotations and room invites    | `books`                                                            |
+| `privateNotes`  | Personal highlights, pen marks and notes              | `books`                                                            |
+| `flashcards`    | Making and reviewing cards                            | `books,privateNotes`                                               |
+| `studyProgress` | Reading progress and library progress indicators      | `books`                                                            |
+| `audiencePages` | Original full homepage, comparison and use-case pages | All eight flags above, because the copy promises those features    |
+
+For hosted releases set the same list at web **build time** and in both Node services'
+**runtime** environments. Rebuild the web app and roll out all three together. The list is
+public. Never put credentials in it. Unknown flags and options missing their prerequisites
+stay off. Disable a feature by removing it from the list. Finish active calls and recordings
+before disabling them. Hidden books and recordings stay stored, but links to them are unavailable
+until enabled again. Device backups still include existing PDFs. Normal data deletion rules apply.
+
+## Full feature set
+
 A live whiteboard with the call built in, for two people or a whole group. Each person, group or
 project has one board that every session goes on, and any session can be replayed: the strokes
 and the voice together. 1:1 or a group is just who the host invites.
@@ -121,7 +266,7 @@ dashboard once it's saved (`boards.saved_at`); quick boards have no `saved_at`.
   account; that's the moment we ask. Participants never need an account.
 - **Security.** Every table has RLS on with no policies, so nothing is reachable through
   Supabase's Data API; the services connect as the database owner. Invite tokens are HMACs in the
-  URL fragment, and resetting the link invalidates old ones. Turnstile protects every sign-in.
+  URL fragment, and resetting the link invalidates old ones. Production requires Turnstile for sign-in.
   The collab server checks every client message (`messages.ts`): clients can't broadcast
   stateless events (only the server sends "removed", "muted" and settings), and can only set
   presence for their own connection, as themselves, with their real role. View-only is enforced

@@ -1,4 +1,5 @@
 import { type Book, LIMITS } from '@mentroo/shared';
+import { truncateText } from '@mentroo/shared/constants';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { api } from './api';
 import { getBookFile } from './local/store';
@@ -210,7 +211,8 @@ export async function uploadBook(
   onProgress: (fraction: number) => void,
 ): Promise<Book> {
   const { pages, cover } = await readPdfFile(file);
-  const name = file.name.replace(/\.pdf$/i, '').slice(0, LIMITS.documentName) || 'Untitled';
+  const name =
+    truncateText(file.name.replace(/\.pdf$/i, '').trim(), LIMITS.documentName) || 'Untitled';
   const { book, uploadUrl, uploadHeaders } = await api.books.create({
     name,
     bytes: file.size,

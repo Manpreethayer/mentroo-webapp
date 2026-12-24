@@ -1,6 +1,30 @@
+/** Bump when terms, eligibility or the privacy notice materially change. */
+export const AGREEMENT_VERSION = '2026-12-20.1';
+
 /*
  * Plain values, apart from the schemas: pages that only need a number shouldn't download zod.
  */
+
+export { FEATURES, resolveFeatures } from './features';
+
+export { characterCount, characters, fitsText, truncateText } from './text';
+
+export const PAGE_LIMITS = {
+  usernameMin: 3,
+  username: 30,
+  name: 64,
+  title: 100,
+  location: 70,
+  bio: 300,
+  bioLink: 100,
+  linkTitle: 100,
+  caption: 120,
+  socialLabel: 50,
+  url: 2048,
+  links: 50,
+  socials: 15,
+  work: 12,
+} as const;
 
 export const LIMITS = {
   /** A session started by a guest (no account) ends after this. */
@@ -14,6 +38,12 @@ export const LIMITS = {
   /** How long a deleted board can still be restored before it's erased for good. */
   deletedBoardDays: 30,
   displayName: 40,
+  search: 80,
+  email: 254,
+  bookmark: 80,
+  flashcardQuestion: 500,
+  flashcardAnswer: 2000,
+  note: 2000,
   boardTitle: 80,
   imageBytes: 10 * 1024 * 1024,
   audioChunkBytes: 4 * 1024 * 1024,
@@ -68,3 +98,34 @@ export const DOC = {
    */
   reading: 'reading',
 } as const;
+
+/** A copy starts with just the current drawing, without deleted elements or unused files. */
+export function copyDrawing(
+  source: {
+    getMap(name: string): {
+      forEach(fn: (value: unknown, key: string) => void): void;
+      get(key: string): unknown;
+    };
+  },
+  target: { getMap(name: string): { set(key: string, value: unknown): unknown } },
+) {
+  const elements = target.getMap(DOC.elements);
+  const files = target.getMap(DOC.files);
+  const ids = new Set<string>();
+  let count = 0;
+  source.getMap(DOC.elements).forEach((value, key) => {
+    const element = value as { isDeleted?: boolean; type?: string; fileId?: string };
+    if (!element || element.isDeleted) return;
+    if (element.type === 'image') {
+      const id = element.fileId;
+      const metadata = id && source.getMap(DOC.files).get(id);
+      if (!id || !metadata)
+        throw new Error('An image is still saving. Try again when it finishes.');
+      if (!ids.has(id)) files.set(id, metadata);
+      ids.add(id);
+    }
+    elements.set(key, value);
+    count++;
+  });
+  return { ids, count };
+}

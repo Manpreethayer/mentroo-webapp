@@ -12,10 +12,13 @@ describe('error reports', () => {
         query_string: 'a=1',
       },
       user: { id: 'u1', email: 'someone@example.com', ip_address: '1.2.3.4' },
+      exception: { values: [{ value: 'database params: secret title' }] },
+      message: 'private token',
+      extra: { email: 'private@example.com' },
       breadcrumbs: [
         { data: { url: 'https://bucket.s3.amazonaws.com/book.pdf?X-Amz-Signature=abc' } },
         { data: { from: '/b/1#i=old', to: '/read/2?page=4' } },
-        {},
+        { message: 'private token', data: { arguments: ['secret'] } },
       ],
     });
     expect(event.request).toEqual({ url: 'https://mentroo.com/b/123' });

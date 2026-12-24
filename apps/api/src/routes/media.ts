@@ -8,6 +8,7 @@ import {
   RenegotiateBody,
   Uuid,
 } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { currentUser, requireBoard } from '../access';
@@ -87,7 +88,9 @@ export const mediaRoutes: FastifyPluginAsyncZod = async (app) => {
       onRequest: app.authenticateGuest,
       schema: {
         params: Params,
-        body: PushBody,
+        body: PushBody.refine(
+          (body) => FEATURES.videoCalls || body.tracks.every((t) => t.trackName === 'audio'),
+        ),
         response: {
           200: z.object({
             answer: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string() }),
@@ -108,7 +111,13 @@ export const mediaRoutes: FastifyPluginAsyncZod = async (app) => {
     '/boards/:id/media/pull',
     {
       onRequest: app.authenticateGuest,
-      schema: { params: Params, body: PullBody, response: { 200: PullResult } },
+      schema: {
+        params: Params,
+        body: PullBody.refine(
+          (body) => FEATURES.videoCalls || body.tracks.every((t) => t.trackName === 'audio'),
+        ),
+        response: { 200: PullResult },
+      },
     },
     async (req) => {
       const user = currentUser(req);

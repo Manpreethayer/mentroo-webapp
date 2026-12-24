@@ -1,3 +1,4 @@
+import { FEATURES } from '@mentroo/shared/constants';
 import { z } from 'zod';
 
 const bool = z
@@ -8,6 +9,8 @@ const bool = z
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   API_PORT: z.coerce.number().int().default(4100),
+  INVITE_SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
+  INVITE_FROM: z.email().optional(),
   /** The web app's origin, for CORS and invite links. */
   WEB_URL: z.url().default('http://localhost:3100'),
   DATABASE_URL: z.string().default('postgresql://postgres:postgres@127.0.0.1:55322/postgres'),
@@ -39,16 +42,24 @@ export type Config = z.infer<typeof Env>;
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = Env.parse(env);
   if (config.NODE_ENV === 'production') {
-    const missing = (
-      [
-        'SUPABASE_URL',
+    const required = ['SUPABASE_URL', 'INVITE_SECRET'];
+    if (env.APP_ENV)
+      required.push(
+        'DATABASE_URL',
+        'REDIS_URL',
+        'WEB_URL',
+        'INVITE_FROM',
+        'INVITE_SMTP_URL',
+        'S3_BUCKET_FILES',
+      );
+    if (FEATURES.audioCalls)
+      required.push(
         'CLOUDFLARE_SFU_APP_ID',
         'CLOUDFLARE_SFU_APP_SECRET',
         'CLOUDFLARE_TURN_KEY_ID',
         'CLOUDFLARE_TURN_API_TOKEN',
-      ] as const
-    ).filter((k) => !env[k]);
-    if (!env.INVITE_SECRET) missing.push('INVITE_SECRET' as never);
+      );
+    const missing = required.filter((key) => !env[key]);
     if (missing.length) throw new Error(`Missing required settings: ${missing.join(', ')}`);
   }
   return config;

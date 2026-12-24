@@ -2,15 +2,16 @@ import type { AuthUser } from '@mentroo/auth';
 import {
   and,
   boardBooks,
-  boardMembers,
   boards,
   type Db,
   eq,
   isNull,
   profiles,
+  resolveBoardAccess,
   sessions,
 } from '@mentroo/db';
-import type { Board, BoardRole } from '@mentroo/shared';
+import { type Board, type BoardRole, FEATURES } from '@mentroo/shared';
+import { LIMITS, truncateText } from '@mentroo/shared/constants';
 import type { FastifyRequest } from 'fastify';
 import { HttpError } from './app';
 import type { Invites } from './invite';
@@ -21,7 +22,8 @@ export function currentUser(req: FastifyRequest): AuthUser {
 }
 
 const defaultName = (user: AuthUser) =>
-  user.email?.split('@')[0]?.slice(0, 40) || (user.isAnonymous ? 'Guest' : 'Host');
+  truncateText(user.email?.split('@')[0] ?? '', LIMITS.displayName) ||
+  (user.isAnonymous ? 'Guest' : 'Host');
 
 /** Every user gets a profile row on first contact; returns it. */
 export async function ensureProfile(db: Db, user: AuthUser) {
@@ -38,17 +40,11 @@ export async function ensureProfile(db: Db, user: AuthUser) {
   return existing;
 }
 
+/** Applied to board lookups, including invites that predate a release change. */
+export const enabledBoard = FEATURES.readingRooms ? undefined : eq(boards.kind, 'board');
+
 export async function boardAccess(db: Db, boardId: string, userId: string) {
-  const [row] = await db
-    .select({ board: boards, role: boardMembers.role })
-    .from(boards)
-    .innerJoin(
-      boardMembers,
-      and(eq(boardMembers.boardId, boards.id), eq(boardMembers.userId, userId)),
-    )
-    // A deleted board is gone for everyone, its owner included (until they undo).
-    .where(and(eq(boards.id, boardId), isNull(boards.archivedAt)));
-  return row ?? null;
+  return resolveBoardAccess(db, boardId, userId, FEATURES.readingRooms);
 }
 
 /** The board and the caller's role, or 404 (we don't reveal boards you can't open). */
@@ -80,12 +76,13 @@ export async function boardView(
   deps: { invites: Invites; webUrl: string },
   board: typeof boards.$inferSelect,
   role: BoardRole,
+  access?: { collection?: Board['collection']; canEdit?: boolean },
 ): Promise<Board> {
   const [owner] = await db
     .select({ name: profiles.displayName })
     .from(profiles)
     .where(eq(profiles.id, board.ownerId));
-  const session = await activeSession(db, board.id);
+  const session = FEATURES.recordings ? await activeSession(db, board.id) : null;
   const [book] =
     board.kind === 'reading'
       ? await db
@@ -100,9 +97,16 @@ export async function boardView(
     role,
     saved: board.savedAt !== null,
     ownerName: owner?.name ?? 'Host',
-    inviteUrl: role === 'owner' ? inviteUrl(deps.webUrl, deps.invites, board) : null,
+    sharing: board.sharing,
+    inviteUrl:
+      role === 'owner' && (board.kind === 'reading' || board.sharing !== 'private')
+        ? inviteUrl(deps.webUrl, deps.invites, board)
+        : null,
     expiresAt: board.expiresAt?.toISOString() ?? null,
-    everyoneCanDraw: board.everyoneCanDraw,
+    collection: access?.collection,
+
+    allowCloning: board.allowCloning,
+    everyoneCanDraw: role === 'owner' ? board.everyoneCanDraw : access?.canEdit === true,
     activeSession: session
       ? {
           id: session.id,

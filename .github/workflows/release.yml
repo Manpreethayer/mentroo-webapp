@@ -22,7 +22,34 @@ permissions:
   packages: read
 
 jobs:
+  verify-qa:
+    name: Confirm the requested revision is live in QA
+    runs-on: ubuntu-latest
+    environment: qa
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Check both services and the public site before requesting production access
+        env:
+          SHA: ${{ inputs.sha }}
+          API_URL: ${{ vars.API_URL }}
+          COLLAB_HTTP_URL: ${{ vars.COLLAB_HTTP_URL }}
+          WEB_URL: ${{ vars.WEB_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected a full commit SHA"; exit 1; }
+          for url in "$API_URL" "$COLLAB_HTTP_URL"; do
+            curl -fsS --max-time 15 --retry 3 --retry-all-errors "$url/readyz" \
+              | jq -e --arg sha "$SHA" '.ok == true and .version == $sha' >/dev/null \
+              || { echo "::error::QA service is not ready on $SHA"; exit 1; }
+          done
+          curl -fsS --max-time 15 --retry 3 --retry-all-errors -D "$RUNNER_TEMP/qa.headers" -o /dev/null "$WEB_URL/"
+          tr -d '\r' < "$RUNNER_TEMP/qa.headers" | grep -Fixq "x-mentroo-release: $SHA" \
+            || { echo "::error::QA web does not serve $SHA"; exit 1; }
+
   prod:
+    needs: verify-qa
     uses: ./.github/workflows/deploy-env.yml
     with:
       environment: prod

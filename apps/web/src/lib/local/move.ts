@@ -12,11 +12,15 @@ import {
   boardFiles,
   deleteBoard,
   deleteBook,
+  deleteCollection,
+  getBoard,
   getBookFile,
+  getCollection,
   type LocalBoard,
   type LocalBook,
   localDocName,
   rememberMove,
+  saveCollection,
 } from './store';
 
 /**
@@ -29,7 +33,7 @@ import {
 export class MoveError extends Error {}
 
 /** A Yjs doc on this device, as one update. */
-async function readLocalDoc(name: string) {
+export async function readLocalDoc(name: string) {
   const doc = new Y.Doc();
   const p = new IndexeddbPersistence(name, doc);
   await p.whenSynced;
@@ -69,7 +73,7 @@ async function pushDoc(name: string, update: Uint8Array, userId: string, keepAs:
     url: env.collabUrl,
     name,
     document: doc,
-    token: async () => (await accessToken()) ?? '',
+    token: async () => (await accessToken(userId)) ?? '',
   });
   try {
     await within(
@@ -113,34 +117,92 @@ async function patient<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+// Check the actual drawing. A failed image write can leave a shape without file metadata.
+function boardImageIds(state: Uint8Array) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    const ids = new Set<string>();
+    const files = doc.getMap(DOC.files);
+    const elements = doc.getMap<{ type: string; isDeleted?: boolean; fileId?: string }>(
+      DOC.elements,
+    );
+    for (const el of elements.values()) {
+      if (el.type !== 'image' || el.isDeleted) continue;
+      if (!el.fileId || !files.has(el.fileId))
+        throw new MoveError('An image hasn’t finished saving. Check the board and try again.');
+      ids.add(el.fileId);
+    }
+    return ids;
+  } finally {
+    doc.destroy();
+  }
+}
+
+export async function moveDestination(id: string, userId: string) {
+  const c = await getCollection(id);
+  if (!c) throw new MoveError('This collection changed. Reload and try again.');
+  if (c.destination?.userId === userId) {
+    try {
+      const target = await api.collection(c.destination.id);
+      if (target.owner && !target.hasInvites && target.sharing === 'private') return target;
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+    }
+  }
+  // A previous destination might now be shared. Never publish device drawings implicitly.
+  const created = await patient(() => api.createCollection(c.title));
+  await saveCollection({ ...c, destination: { userId, id: created.id } });
+  return created;
+}
+
 /** Move a board into the account. Returns the account's board id. */
 export async function moveBoard(board: LocalBoard, userId: string) {
   const state = await readLocalDoc(localDocName('board', board.id));
-  const created = await patient(() => api.createBoard(board.title));
+  const ids = boardImageIds(state);
+  const target = board.collectionId ? await moveDestination(board.collectionId, userId) : undefined;
+  const created = await patient(() =>
+    target ? api.createBoard(board.title, target) : api.createBoard(board.title),
+  ).catch((err) => {
+    if (err instanceof TypeError)
+      throw new MoveError('Reconnect to move this board to your account.');
+    throw err;
+  });
   try {
-    // Images first: the drawing refers to them.
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, state);
-    const ids = [...doc.getMap(DOC.files).keys()];
-    doc.destroy();
     const files = boardFiles(board.id);
     for (const fileId of ids) {
       const blob = await files.download(fileId).catch(() => null);
-      if (blob) await patient(() => api.uploadFile(created.id, fileId, blob));
+      if (!blob?.size)
+        throw new MoveError(
+          'An image is missing on this device. Restore it or remove it from the board before moving.',
+        );
+      await patient(() => api.uploadFile(created.id, fileId, blob));
     }
     await pushDoc(created.id, state, userId, created.id);
+    if (board.preview) await api.boardPreview(created.id, board.preview).catch(() => {});
+    // A second tab can still be drawing during a slow transfer.
+    const current = await getBoard(board.id);
+    const latest = await readLocalDoc(localDocName('board', board.id));
+    if (
+      current?.title !== board.title ||
+      current.collectionId !== board.collectionId ||
+      latest.length !== state.length ||
+      !state.every((v, i) => v === latest[i])
+    )
+      throw new MoveError('This board changed during the move. Finish editing and try again.');
   } catch (err) {
     // Don't leave a half-copied board in the account (this device still has it).
     await api
       .archiveBoard(created.id)
       .then(() => api.eraseBoard(created.id))
       .catch(() => {});
+    if (err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError'))
+      throw new MoveError('Couldn’t finish the transfer. Check your connection and try again.');
     throw err;
   }
-  // Its card picture; without one the card just shows the dots until it's next drawn on.
-  if (board.preview) await api.boardPreview(created.id, board.preview).catch(() => {});
   rememberMove('board', board.id, created.id);
   await deleteBoard(board.id);
+  if (board.collectionId) await deleteCollection(board.collectionId, true);
   return created.id;
 }
 

@@ -6,11 +6,12 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
       "env": ["NEXT_PUBLIC_*", "SENTRY_ORG", "SENTRY_PROJECT", "SENTRY_AUTH_TOKEN"]
     },
     "typecheck": {},
     "test": {
+      "env": ["NEXT_PUBLIC_MENTROO_FEATURES"],
       "dependsOn": ["^build"]
     },
     "dev": {
@@ -26,6 +27,7 @@
     "E2E_API_URL",
     "E2E_BASE_URL",
     "E2E_MAILPIT_URL",
+    "E2E_PRODUCTION",
     "LOAD_ALLOW_HOST",
     "PEOPLE",
     "RECORD",

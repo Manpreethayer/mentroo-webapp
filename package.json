@@ -16,6 +16,7 @@
     "stack:up": "docker compose up -d --wait && supabase start",
     "stack:down": "supabase stop && docker compose down",
     "stack:status": "supabase status",
+    "email:render": "node --import tsx scripts/render-emails.ts",
     "db:generate": "pnpm --filter @mentroo/db generate",
     "db:migrate": "pnpm --filter @mentroo/db migrate",
     "e2e": "playwright test --project=desktop",
@@ -31,6 +32,6 @@
     "tsx": "^4.23.15",
     "turbo": "^2.11.10",
     "typescript": "~5.9.3",
-    "vitest": "^3.2.7"
+    "vitest": "^4.1.12"
   }
 }

@@ -106,7 +106,7 @@ export function DrawableHero() {
           <text
             className="appear font-hand"
             style={{ '--d': '5.2s' } as CSSProperties}
-            x="316"
+            x="285"
             y="236"
             fontSize="20"
             fill="currentColor"

@@ -4,10 +4,23 @@ import { CaptureUpdateAction, useDevice } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { Me } from '@mentroo/shared';
-import { CircleHelp, Eraser, History, ImageDown, LogIn, PanelLeft, PenLine, X } from 'lucide-react';
+import { FEATURES } from '@mentroo/shared/constants';
+import {
+  CircleHelp,
+  CopyPlus,
+  Eraser,
+  History,
+  ImageDown,
+  LogIn,
+  PanelLeft,
+  PenLine,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useState } from 'react';
+import { CollectionSwitcher } from '@/components/app/collection-switcher';
+import { CopyDialog } from '@/components/app/copy-dialog';
 import { NewBoardDialog } from '@/components/app/new-board-dialog';
 import { SearchDialog } from '@/components/app/search-dialog';
 import { NavButton, NavHeading, SidebarContent } from '@/components/app/sidebar';
@@ -33,10 +46,13 @@ import {
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { startDeviceBoard } from '@/lib/local/start';
 import { cn } from '@/lib/utils';
+import { useMenuAction } from './use-menu-action';
 
 interface BoardActionProps {
+  copySource?: { id: string; title: string };
   me: Me;
   boardId: string;
+  collection?: { id: string; title: string } | null;
   isOwner: boolean;
   excalidraw: ExcalidrawImperativeAPI | null;
   onSessions: () => void;
@@ -51,8 +67,16 @@ interface BoardAction {
 }
 
 /** What you can do with the board you're on, and the dialog Clear board needs. */
-function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: BoardActionProps) {
+function useBoardActions({
+  copySource,
+  me,
+  boardId,
+  isOwner,
+  excalidraw,
+  onSessions,
+}: BoardActionProps) {
   const router = useRouter();
+  const [copying, setCopying] = useState(false);
   const [clearing, setClearing] = useState(false);
 
   const openDialog = (name: 'imageExport' | 'help') =>
@@ -79,7 +103,19 @@ function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: Board
   };
 
   const actions: BoardAction[] = [
-    { key: 'sessions', icon: <History />, label: 'Recordings', run: onSessions },
+    ...(copySource && !(isOwner && me.isGuest)
+      ? [
+          {
+            key: 'copy',
+            icon: <CopyPlus />,
+            label: isOwner ? 'Duplicate board' : 'Clone board',
+            run: () => setCopying(true),
+          },
+        ]
+      : []),
+    ...(FEATURES.recordings
+      ? [{ key: 'sessions', icon: <History />, label: 'Recordings', run: onSessions }]
+      : []),
     {
       key: 'export',
       icon: <ImageDown />,
@@ -128,23 +164,33 @@ function useBoardActions({ me, boardId, isOwner, excalidraw, onSessions }: Board
   ];
 
   const dialogs = (
-    <AlertDialog open={clearing} onOpenChange={setClearing}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Clear the board?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Everything on it is removed for everyone. You can undo it straight after (Ctrl/⌘+Z).
-            Earlier recordings keep what was drawn.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={clearBoard}>
-            Clear board
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      {copying && copySource && (
+        <CopyDialog
+          source={copySource}
+          clone={!isOwner}
+          guest={me.isGuest}
+          close={() => setCopying(false)}
+        />
+      )}
+      <AlertDialog open={clearing} onOpenChange={setClearing}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear the board?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Everything on it is removed for everyone. You can undo it straight after (Ctrl/⌘+Z).
+              {FEATURES.recordings && ' Earlier recordings keep what was drawn.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={clearBoard}>
+              Clear board
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 
   return { actions, dialogs };
@@ -159,8 +205,7 @@ export function BoardMenu({
   ...props
 }: BoardActionProps & { children: React.ReactNode }) {
   const { actions, dialogs } = useBoardActions(props);
-  // An action that opens a dialog runs once the menu has closed and let go of focus.
-  const pending = useRef<(() => void) | null>(null);
+  const menu = useMenuAction();
   return (
     <>
       <DropdownMenu>
@@ -168,28 +213,14 @@ export function BoardMenu({
         <DropdownMenuContent
           align="start"
           className="w-60"
-          onCloseAutoFocus={(e) => {
-            const run = pending.current;
-            if (!run) return;
-            pending.current = null;
-            e.preventDefault();
-            run();
-          }}
+          onCloseAutoFocus={menu.onCloseAutoFocus}
         >
           {actions.map((a) => (
             <Fragment key={a.key}>
               {a.key === 'help' && <DropdownMenuSeparator />}
               <DropdownMenuItem
                 variant={a.destructive ? 'destructive' : 'default'}
-                onSelect={() => {
-                  pending.current = a.run;
-                  // If the menu's close event doesn't come (focus already elsewhere), run anyway.
-                  window.setTimeout(() => {
-                    if (pending.current !== a.run) return;
-                    pending.current = null;
-                    a.run();
-                  }, 250);
-                }}
+                onSelect={() => menu.select(a.run)}
               >
                 {a.icon} {a.label}
               </DropdownMenuItem>
@@ -244,6 +275,7 @@ export function BoardSheet({
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SidebarContent
             me={me}
+            showAppNavigation={!me.isGuest}
             onNewBoard={then(() => setCreating(true))}
             onSearch={then(() => setSearching(true))}
             onNavigate={() => setOpen(false)}
@@ -251,7 +283,7 @@ export function BoardSheet({
             header={
               <div className="mb-2 flex items-center gap-2 px-1.5 py-1">
                 <Link
-                  href={me.isGuest ? '/' : '/dashboard'}
+                  href={me.isGuest ? '/' : props.isOwner ? '/dashboard' : '/dashboard/shared'}
                   className="flex items-center gap-2"
                   onClick={() => setOpen(false)}
                 >
@@ -270,6 +302,9 @@ export function BoardSheet({
               </div>
             }
           >
+            {props.collection && (
+              <CollectionSwitcher {...props.collection} current={props.boardId} />
+            )}
             {(mobile || me.isGuest) && (
               <>
                 <NavHeading>This board</NavHeading>

@@ -27,9 +27,10 @@ import {
   type SessionSignal,
   Uuid,
 } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { activeSession, currentUser, requireBoard } from '../access';
+import { activeSession, currentUser, enabledBoard, requireBoard } from '../access';
 import { HttpError } from '../app';
 import { decodeCursor, encodeCursor, toPage } from '../pages';
 
@@ -77,6 +78,7 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
         )
         .where(
           and(
+            enabledBoard,
             isNull(boards.archivedAt),
             isNotNull(sessions.endedAt),
             after
@@ -208,51 +210,52 @@ export const sessionRoutes: FastifyPluginAsyncZod = async (app) => {
    * One chunk of session audio from the owner's browser (MediaRecorder, ~10 s each). Chunks are
    * stored as they come, so closing the tab loses at most the last one.
    */
-  app.put(
-    '/sessions/:id/audio/:segment/:chunk',
-    {
-      onRequest: app.authenticateGuest,
-      bodyLimit: LIMITS.audioChunkBytes,
-      config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
-      schema: {
-        params: z.object({
-          id: Uuid,
-          segment: z.coerce.number().int().min(0).max(1_000_000),
-          chunk: z.coerce.number().int().min(0).max(100_000),
-        }),
-        querystring: z.object({ startedAt: z.coerce.number().int().positive() }),
+  if (FEATURES.audioCalls)
+    app.put(
+      '/sessions/:id/audio/:segment/:chunk',
+      {
+        onRequest: app.authenticateGuest,
+        bodyLimit: LIMITS.audioChunkBytes,
+        config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+        schema: {
+          params: z.object({
+            id: Uuid,
+            segment: z.coerce.number().int().min(0).max(1_000_000),
+            chunk: z.coerce.number().int().min(0).max(100_000),
+          }),
+          querystring: z.object({ startedAt: z.coerce.number().int().positive() }),
+        },
       },
-    },
-    async (req) => {
-      const user = currentUser(req);
-      const session = await ownSession(req.params.id, user.id);
-      if (session.endedAt && Date.now() - session.endedAt.getTime() > 60_000)
-        throw new HttpError(409, 'session_ended', 'This recording has stopped.');
-      const body = req.body as Buffer;
-      if (!Buffer.isBuffer(body) || body.length === 0)
-        throw new HttpError(400, 'bad_request', 'Empty audio chunk.');
-      const mime = (req.headers['content-type'] ?? 'audio/webm').split(';')[0] ?? 'audio/webm';
-      // What MediaRecorder produces (Chrome and Firefox: webm/ogg; Safari: mp4). Nothing else
-      // is stored, so a recording can't be swapped for another kind of file.
-      if (!AUDIO_TYPES.has(mime)) throw new HttpError(415, 'unsupported', 'Not an audio file.');
-      const { segment, chunk } = req.params;
-      const key = `boards/${session.boardId}/sessions/${session.id}/audio/${segment}-${String(chunk).padStart(6, '0')}`;
-      await storage.put(config.S3_BUCKET_RECORDINGS, key, body, mime);
-      await db
-        .insert(sessionAudio)
-        .values({
-          sessionId: session.id,
-          segment,
-          chunk,
-          segmentStartedAt: new Date(req.query.startedAt),
-          mime,
-          key,
-          bytes: body.length,
-        })
-        .onConflictDoNothing();
-      return { ok: true };
-    },
-  );
+      async (req) => {
+        const user = currentUser(req);
+        const session = await ownSession(req.params.id, user.id);
+        if (session.endedAt && Date.now() - session.endedAt.getTime() > 60_000)
+          throw new HttpError(409, 'session_ended', 'This recording has stopped.');
+        const body = req.body as Buffer;
+        if (!Buffer.isBuffer(body) || body.length === 0)
+          throw new HttpError(400, 'bad_request', 'Empty audio chunk.');
+        const mime = (req.headers['content-type'] ?? 'audio/webm').split(';')[0] ?? 'audio/webm';
+        // What MediaRecorder produces (Chrome and Firefox: webm/ogg; Safari: mp4). Nothing else
+        // is stored, so a recording can't be swapped for another kind of file.
+        if (!AUDIO_TYPES.has(mime)) throw new HttpError(415, 'unsupported', 'Not an audio file.');
+        const { segment, chunk } = req.params;
+        const key = `boards/${session.boardId}/sessions/${session.id}/audio/${segment}-${String(chunk).padStart(6, '0')}`;
+        await storage.put(config.S3_BUCKET_RECORDINGS, key, body, mime);
+        await db
+          .insert(sessionAudio)
+          .values({
+            sessionId: session.id,
+            segment,
+            chunk,
+            segmentStartedAt: new Date(req.query.startedAt),
+            mime,
+            key,
+            bytes: body.length,
+          })
+          .onConflictDoNothing();
+        return { ok: true };
+      },
+    );
 
   /**
    * Everything a replay needs. Participants (and hosts with an account) can watch; a guest

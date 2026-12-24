@@ -1,6 +1,7 @@
 'use client';
 
 import type { Board, Presence } from '@mentroo/shared';
+import { FEATURES, truncateText } from '@mentroo/shared/constants';
 import {
   Crown,
   Eye,
@@ -8,7 +9,6 @@ import {
   Mic,
   MicOff,
   MoreHorizontal,
-  RefreshCw,
   UserMinus,
   Users,
   Video,
@@ -17,16 +17,7 @@ import {
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { Awareness } from 'y-protocols/awareness';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmAccess, ResetInvite, type Target } from '@/components/sharing/access';
 import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -67,7 +58,10 @@ interface Person {
 function usePeople(awareness: Awareness | null): Person[] {
   const [people, setPeople] = useState<Person[]>([]);
   useEffect(() => {
-    if (!awareness) return;
+    if (!awareness) {
+      setPeople([]);
+      return;
+    }
     let shown = '';
     const read = () => {
       const byId = new Map<string, Person>();
@@ -107,7 +101,7 @@ function usePeople(awareness: Awareness | null): Person[] {
   return people;
 }
 
-const initial = (name: string) => name.slice(0, 1).toUpperCase();
+const initial = (name: string) => truncateText(name, 1).toUpperCase();
 
 export function PeoplePanel({
   board,
@@ -115,6 +109,8 @@ export function PeoplePanel({
   awareness,
   presence,
   onBoardChange,
+  open,
+  onOpenChange,
   onCopyInvite,
 }: {
   board: Board;
@@ -122,11 +118,18 @@ export function PeoplePanel({
   awareness: Awareness | null;
   presence: Follower | null;
   onBoardChange: (b: Board) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onCopyInvite: () => void;
 }) {
   const people = usePeople(awareness);
   const isOwner = board.role === 'owner';
   const [removing, setRemoving] = useState<Person | null>(null);
+  const target: Target = {
+    kind: 'board',
+    item: board,
+    changed: onBoardChange,
+  };
   const others = people.filter((p) => !p.owner);
 
   async function act(fn: () => Promise<unknown>, done?: string) {
@@ -139,10 +142,22 @@ export function PeoplePanel({
   }
 
   return (
-    <Sheet>
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
-        <Button variant="outline" className="h-9 gap-2 px-2" aria-label="People">
-          <AvatarGroup className="*:data-[slot=avatar]:ring-card">
+        <Button variant="outline" className="h-9 gap-2 px-2 max-sm:size-11" aria-label="People">
+          {people.length > 1 && (
+            <span className="flex items-center gap-1 text-xs sm:hidden">
+              <Users className="size-3.5" />
+              {people.length}
+            </span>
+          )}
+          <AvatarGroup
+            className={
+              people.length > 1
+                ? 'max-sm:hidden *:data-[slot=avatar]:ring-card'
+                : '*:data-[slot=avatar]:ring-card'
+            }
+          >
             {people.slice(0, 3).map((p) => (
               <Avatar key={p.id} className="size-6">
                 <AvatarFallback
@@ -162,61 +177,59 @@ export function PeoplePanel({
           <span className="hidden sm:inline">{people.length}</span>
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-full bg-card sm:max-w-sm">
+      <SheetContent
+        side="right"
+        className="overflow-y-auto bg-card data-[side=right]:w-full sm:max-w-sm"
+      >
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <Users className="size-4" /> People on this board
           </SheetTitle>
           <SheetDescription>
-            {people.length === 1
-              ? 'Only you so far. Share the invite link to bring others in.'
-              : `${people.length} here now.`}
+            {people.length === 1 ? 'Only you are here right now.' : `${people.length} here now.`}
           </SheetDescription>
         </SheetHeader>
 
         {isOwner && (
-          <div className="space-y-4 px-4">
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={onCopyInvite}>
-                <Link2 /> Copy invite link
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Reset invite link"
-                title="Reset link"
-                onClick={() =>
-                  act(
-                    async () => onBoardChange(await api.resetInvite(board.id)),
-                    'New invite link made. The old one no longer works.',
-                  )
-                }
-              >
-                <RefreshCw />
-              </Button>
-            </div>
-            <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
-              <div className="grid gap-0.5">
-                <Label htmlFor="can-draw">
-                  {board.kind === 'reading' ? 'Everyone can mark' : 'Everyone can draw'}
-                </Label>
-                <p className="text-muted-foreground text-xs">
-                  {board.kind === 'reading'
-                    ? 'Off: only you highlight and draw on the PDF. Private notes still work.'
-                    : 'Off: only you can draw.'}
-                </p>
-              </div>
-              <Switch
-                id="can-draw"
-                checked={board.everyoneCanDraw}
-                onCheckedChange={(on) =>
-                  act(async () =>
-                    onBoardChange(await api.updateSettings(board.id, { everyoneCanDraw: on })),
-                  )
-                }
-              />
-            </div>
-            {others.some((p) => p.inCall && p.micOn) && (
+          <div className="flex flex-col gap-3 px-4">
+            {board.kind === 'reading' && (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    variant="outline"
+                    className="h-11 flex-1"
+                    aria-label="Copy invite link"
+                    onClick={onCopyInvite}
+                  >
+                    <Link2 />{' '}
+                    <span>
+                      Copy <span className="max-[360px]:hidden">invite </span>link
+                    </span>
+                  </Button>
+                  <ResetInvite target={target} />
+                </div>
+                <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                  <div className="grid gap-0.5">
+                    <Label htmlFor="can-draw">Everyone can mark</Label>
+                    <p className="text-muted-foreground text-xs">
+                      {FEATURES.privateNotes
+                        ? 'Only you can mark the shared PDF when this is off. Private notes still work.'
+                        : 'Only you can mark the PDF when this is off.'}
+                    </p>
+                  </div>
+                  <Switch
+                    id="can-draw"
+                    checked={board.everyoneCanDraw}
+                    onCheckedChange={(on) =>
+                      act(async () =>
+                        onBoardChange(await api.updateSettings(board.id, { everyoneCanDraw: on })),
+                      )
+                    }
+                  />
+                </div>
+              </>
+            )}
+            {FEATURES.audioCalls && others.some((p) => p.inCall && p.micOn) && (
               <Button
                 variant="secondary"
                 className="w-full"
@@ -229,7 +242,7 @@ export function PeoplePanel({
           </div>
         )}
 
-        <ul className="flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+        <ul className="flex shrink-0 flex-col gap-1 px-2 pb-4">
           {people.map((p) => (
             <li
               key={p.id}
@@ -251,17 +264,18 @@ export function PeoplePanel({
                 </p>
                 <p className="text-muted-foreground text-xs">
                   {p.owner ? 'Host' : 'Participant'}
-                  {p.inCall ? ' · in the call' : ''}
+                  {FEATURES.audioCalls && p.inCall ? ' · in the call' : ''}
                 </p>
               </div>
-              {p.inCall && (
+              {FEATURES.audioCalls && p.inCall && (
                 <span className="flex items-center gap-1 text-muted-foreground">
                   {p.micOn ? (
                     <Mic className="size-4" />
                   ) : (
                     <MicOff className="size-4 text-destructive" />
                   )}
-                  {p.camOn ? <Video className="size-4" /> : <VideoOff className="size-4" />}
+                  {FEATURES.videoCalls &&
+                    (p.camOn ? <Video className="size-4" /> : <VideoOff className="size-4" />)}
                 </span>
               )}
               {p.id !== meId && (
@@ -277,7 +291,7 @@ export function PeoplePanel({
                   </Button>
                 </SheetClose>
               )}
-              {isOwner && !p.owner && (
+              {isOwner && !p.owner && (board.kind === 'reading' || FEATURES.audioCalls) && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-sm" aria-label={`Options for ${p.name}`}>
@@ -285,17 +299,21 @@ export function PeoplePanel({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      disabled={!p.inCall || !p.micOn}
-                      onSelect={() =>
-                        act(() => api.mute(board.id, p.id), `Asked ${p.name} to mute.`)
-                      }
-                    >
-                      <MicOff /> Mute
-                    </DropdownMenuItem>
-                    <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(p)}>
-                      <UserMinus /> Remove
-                    </DropdownMenuItem>
+                    {FEATURES.audioCalls && (
+                      <DropdownMenuItem
+                        disabled={!p.inCall || !p.micOn}
+                        onSelect={() =>
+                          act(() => api.mute(board.id, p.id), `Asked ${p.name} to mute.`)
+                        }
+                      >
+                        <MicOff /> Mute
+                      </DropdownMenuItem>
+                    )}
+                    {board.kind === 'reading' && (
+                      <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(p)}>
+                        <UserMinus /> Remove
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -303,44 +321,9 @@ export function PeoplePanel({
           ))}
         </ul>
 
-        <AlertDialog open={Boolean(removing)} onOpenChange={(open) => !open && setRemoving(null)}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Remove {removing?.name}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                They leave the board and the call right away. They could rejoin with the invite
-                link, so reset the link too if you don’t want them back.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                variant="outline"
-                onClick={() =>
-                  removing &&
-                  act(
-                    () => api.removeMember(board.id, removing.id),
-                    `${removing.name} was removed.`,
-                  )
-                }
-              >
-                Remove
-              </AlertDialogAction>
-              <AlertDialogAction
-                variant="destructive"
-                onClick={() =>
-                  removing &&
-                  act(async () => {
-                    await api.removeMember(board.id, removing.id);
-                    onBoardChange(await api.resetInvite(board.id));
-                  }, `${removing.name} was removed and the invite link was reset.`)
-                }
-              >
-                Remove and reset link
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {removing && (
+          <ConfirmAccess target={target} action={removing} close={() => setRemoving(null)} />
+        )}
       </SheetContent>
     </Sheet>
   );

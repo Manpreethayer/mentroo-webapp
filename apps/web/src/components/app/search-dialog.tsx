@@ -1,20 +1,24 @@
 'use client';
 
 import type { BoardSummary } from '@mentroo/shared';
-import { Search, Users } from 'lucide-react';
+import { LIMITS, truncateText } from '@mentroo/shared/constants';
+import { FolderOpen, Search, Users } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { PlaceIcon } from '@/components/books/book-cover';
+import { useEffect, useRef, useState } from 'react';
+import { PlaceIcon } from '@/components/storage-badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
-import { listBoards } from '@/lib/local/store';
+import { collectionPath } from '@/lib/collections';
+import { listBoards, listCollections } from '@/lib/local/store';
 import { cn } from '@/lib/utils';
 
 type Hit = Pick<BoardSummary, 'id' | 'title' | 'ownerName'> & {
   shared: boolean;
   /** Kept on this device. */
   device?: boolean;
+  folder?: boolean;
 };
 
 /**
@@ -36,6 +40,44 @@ export function SearchDialog({
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [active, setActive] = useState(0);
+  const [folders, setFolders] = useState<Hit[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void Promise.all([
+      listCollections().catch(() => []),
+      me ? api.collections().catch(() => []) : [],
+    ]).then(([local, remote]) => {
+      if (active)
+        setFolders([
+          ...local.map((c) => ({
+            id: c.id,
+            title: c.title,
+            folder: true,
+            device: true,
+            ownerName: null,
+            shared: false,
+          })),
+          ...remote.map((c) => ({
+            id: c.id,
+            title: c.title,
+            folder: true,
+            shared: !c.owner,
+            ownerName: c.owner ? null : c.ownerName,
+          })),
+        ]);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, me]);
+  const results = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (hits?.[active])
+      results.current
+        ?.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: 'nearest' });
+  }, [active, hits]);
 
   useEffect(() => {
     if (!open) return;
@@ -64,14 +106,20 @@ export function SearchDialog({
           // Offline: this device's boards still show.
         }
       if (cancelled) return;
-      setHits([...here, ...cloud]);
+      setHits([
+        ...(needle
+          ? folders.filter((f) => f.title.toLowerCase().includes(needle)).slice(0, 6)
+          : []),
+        ...here,
+        ...cloud,
+      ]);
       setActive(0);
     }, 180);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [q, open, me]);
+  }, [q, open, me, folders]);
 
   useEffect(() => {
     if (!open) {
@@ -83,23 +131,29 @@ export function SearchDialog({
   const go = (hit: Hit | undefined) => {
     if (!hit) return;
     onOpenChange(false);
-    if (hit.device) window.location.assign(`/local/board?id=${hit.id}`);
+    if (hit.folder) window.location.assign(collectionPath(hit.id, hit.device));
+    else if (hit.device) window.location.assign(`/local/board?id=${hit.id}`);
     else router.push(`/b/${hit.id}`);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-[20%] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <DialogContent className="top-[8%] translate-y-0 sm:top-[20%] gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogTitle className="sr-only">Search boards</DialogTitle>
         <div className="flex items-center gap-2 border-b px-3">
           <Search className="size-4 shrink-0 text-muted-foreground" />
-          <input
+          <LimitedInput
+            limit={LIMITS.search}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onValueChange={(value) => {
+              setQ(value);
+              setHits(null);
+              setActive(0);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setActive((i) => Math.min(i + 1, (hits?.length ?? 1) - 1));
+                setActive((i) => Math.min(i + 1, (hits?.length || 1) - 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setActive((i) => Math.max(i - 1, 0));
@@ -108,20 +162,26 @@ export function SearchDialog({
                 go(hits?.[active]);
               }
             }}
-            placeholder="Search boards"
+            placeholder="Search boards and collections"
             aria-label="Search boards"
-            className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            wrapperClassName="mr-7 flex-1"
+            className="h-14 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0"
             autoFocus
           />
         </div>
-        <div className="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Boards">
+        <div
+          className="max-h-[min(45dvh,20rem)] overflow-y-auto p-1.5"
+          ref={results}
+          role="listbox"
+          aria-label="Boards"
+        >
           {hits === null ? (
             <div className="flex justify-center p-6">
               <Spinner />
             </div>
           ) : hits.length === 0 ? (
-            <p className="p-6 text-center text-muted-foreground text-sm">
-              {q ? `No boards called “${q}”.` : 'No boards yet.'}
+            <p className="p-6 text-center text-muted-foreground text-sm [overflow-wrap:anywhere]">
+              {q ? `No boards or collections called “${q}”.` : 'No boards yet.'}
             </p>
           ) : (
             <>
@@ -140,13 +200,18 @@ export function SearchDialog({
                   )}
                 >
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary font-medium text-secondary-foreground text-xs">
-                    {h.title.slice(0, 1).toUpperCase()}
+                    {h.folder ? (
+                      <FolderOpen className="size-4" aria-label="Collection" />
+                    ) : (
+                      truncateText(h.title, 1).toUpperCase()
+                    )}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{h.title}</span>
-                  {h.device && <PlaceIcon place="device" />}
+                  {!h.shared && <PlaceIcon place={h.device ? 'device' : 'cloud'} />}
                   {h.shared && (
-                    <span className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-                      <Users className="size-3.5" /> {h.ownerName}
+                    <span className="flex min-w-0 max-w-[40%] items-center gap-1 text-muted-foreground text-xs">
+                      <Users className="size-3.5 shrink-0" />
+                      <span className="truncate">{h.ownerName}</span>
                     </span>
                   )}
                 </button>

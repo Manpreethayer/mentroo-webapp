@@ -17,11 +17,16 @@ export function keepPreview(
   excalidraw: ExcalidrawImperativeAPI,
   boardId: string,
   /** Where the picture goes: the board's card in the cloud, or this device for local boards. */
-  save: (image: Blob) => Promise<unknown> = (image) => api.boardPreview(boardId, image),
+  save: (image: Blob | null) => Promise<unknown> = (image) => api.boardPreview(boardId, image),
 ) {
   // What this browser last sent for this board: opening an unchanged board sends nothing.
   const KEY = `mentroo:preview:${boardId}`;
-  let sent = Number(localStorage.getItem(KEY) ?? -1);
+  let sent = -1;
+  try {
+    sent = Number(localStorage.getItem(KEY) ?? -1);
+  } catch {}
+  let hadContent = excalidraw.getSceneElements().length > 0;
+  let takeAgain = false;
   let lastAt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
@@ -30,23 +35,30 @@ export function keepPreview(
     timer = null;
     const elements = excalidraw.getSceneElements();
     const version = getSceneVersion(elements);
-    if (busy || version === sent || elements.length === 0) return;
+    if (busy) {
+      takeAgain = true;
+      return;
+    }
+    // Never clear a card while its drawing is still loading.
+    if (version === sent || (!elements.length && !hadContent)) return;
     busy = true;
     try {
-      const blob = await exportToBlob({
-        elements,
-        files: excalidraw.getFiles(),
-        appState: {
-          ...excalidraw.getAppState(),
-          exportBackground: true,
-          exportWithDarkMode: false,
-          viewBackgroundColor: PAPER,
-        },
-        maxWidthOrHeight: 640,
-        mimeType: 'image/webp',
-        quality: 0.75,
-        exportPadding: 24,
-      });
+      const blob = elements.length
+        ? await exportToBlob({
+            elements,
+            files: excalidraw.getFiles(),
+            appState: {
+              ...excalidraw.getAppState(),
+              exportBackground: true,
+              exportWithDarkMode: false,
+              viewBackgroundColor: PAPER,
+            },
+            maxWidthOrHeight: 640,
+            mimeType: 'image/webp',
+            quality: 0.75,
+            exportPadding: 24,
+          })
+        : null;
       await save(blob);
       sent = version;
       lastAt = Date.now();
@@ -57,6 +69,10 @@ export function keepPreview(
       // A missing preview only means a plainer card; try again on the next change.
     } finally {
       busy = false;
+      if (takeAgain) {
+        takeAgain = false;
+        void take();
+      }
     }
   };
 
@@ -71,7 +87,13 @@ export function keepPreview(
     const v = getSceneVersion(elements);
     if (v === seen) return; // pointer moves, selection: not a drawing change
     seen = v;
-    if (v !== sent) schedule();
+    if (excalidraw.getSceneElements().length) {
+      hadContent = true;
+      if (v !== sent) schedule();
+    } else if (hadContent) {
+      if (timer) clearTimeout(timer);
+      void take();
+    }
   });
   const onHide = () => {
     if (document.visibilityState === 'hidden' && timer) void take();

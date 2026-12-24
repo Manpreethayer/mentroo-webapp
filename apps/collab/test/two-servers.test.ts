@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import {
+  agreements,
   and,
   asc,
   boardBooks,
@@ -17,7 +18,13 @@ import {
   sessionUpdates,
 } from '@mentroo/db';
 import { testDatabase } from '@mentroo/db/testing';
-import { notebookName, PEOPLE_CHANNEL, type PeopleSignal, SESSION_CHANNEL } from '@mentroo/shared';
+import {
+  AGREEMENT_VERSION,
+  notebookName,
+  PEOPLE_CHANNEL,
+  type PeopleSignal,
+  SESSION_CHANNEL,
+} from '@mentroo/shared';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
@@ -71,9 +78,13 @@ describe.skipIf(!pg)('two collab servers', () => {
 
   beforeAll(async () => {
     await redis.flushdb();
-    for (const id of [host, asha, ravi])
+    for (const id of [host, asha, ravi]) {
       await db.insert(profiles).values({ id, displayName: 'Someone' });
-    await db.insert(boards).values({ id: boardId, ownerId: host, title: 'Test' });
+      await db.insert(agreements).values({ userId: id, version: AGREEMENT_VERSION });
+    }
+    await db
+      .insert(boards)
+      .values({ id: boardId, ownerId: host, sharing: 'editor', title: 'Test' });
     await db.insert(boardMembers).values([
       { boardId, userId: host, role: 'owner' },
       { boardId, userId: asha, role: 'participant' },
@@ -87,6 +98,7 @@ describe.skipIf(!pg)('two collab servers', () => {
           {
             env: {
               ...process.env,
+              NEXT_PUBLIC_MENTROO_FEATURES: 'audioCalls,books,readingRooms,recordings',
               COLLAB_PORT: String(port),
               COLLAB_REDIS_SYNC: 'true',
               DATABASE_URL: pg?.url,
@@ -100,7 +112,7 @@ describe.skipIf(!pg)('two collab servers', () => {
       );
     for (const port of PORTS)
       await until('server up', () =>
-        fetch(`http://127.0.0.1:${port}/healthz`).then(
+        fetch(`http://127.0.0.1:${port}/readyz`).then(
           (r) => r.ok,
           () => false,
         ),
@@ -114,6 +126,24 @@ describe.skipIf(!pg)('two collab servers', () => {
     redis.disconnect();
     await close();
     await pg?.drop();
+  });
+
+  it('refuses board access when a member has only accepted an older version', async () => {
+    const userId = randomUUID();
+    await db.insert(profiles).values({ id: userId, displayName: 'Pending' });
+    await db.insert(agreements).values({ userId, version: 'old' });
+    await db.insert(boardMembers).values({ boardId, userId, role: 'participant' });
+    const client = connect(userId, PORTS[0]);
+    try {
+      let refused = false;
+      client.provider.on('authenticationFailed', () => {
+        refused = true;
+      });
+      await until('old agreement refused', () => refused);
+      expect(client.provider.isSynced).toBe(false);
+    } finally {
+      client.provider.destroy();
+    }
   });
 
   it('syncs, records one complete replay, and only removes the person removed', async () => {
@@ -152,7 +182,9 @@ describe.skipIf(!pg)('two collab servers', () => {
     );
     await until('told it ended', () => people.every((p) => p.events.includes('session.ended')));
     // Once each, not once per server.
-    for (const p of people) expect(p.events).toEqual(['session.started', 'session.ended']);
+    expect(h.events).toEqual(['session.started', 'session.ended']);
+    for (const p of [a, r])
+      expect(p.events).toEqual(['board.permission', 'session.started', 'session.ended']);
 
     await until('replay written and complete', async () => {
       const [s] = await db.select().from(sessions).where(eq(sessions.id, sessionId));

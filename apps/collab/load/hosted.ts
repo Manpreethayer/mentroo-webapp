@@ -17,7 +17,9 @@
  * (default 20: each joins several boards, as one person can; keeps sign-ins under rate limits);
  * RECORD=1 records every board.
  */
+
 import { randomUUID } from 'node:crypto';
+import { AGREEMENT_VERSION } from '@mentroo/shared';
 import { allSynced, type Client, connect, draw, pct, sleep } from './workload';
 
 const env = (k: string) => {
@@ -79,6 +81,12 @@ async function account(email: string) {
     }),
     'sign in',
   );
+  await call(session.access_token, 'POST', '/me/agreement', {
+    version: AGREEMENT_VERSION,
+    adult: true,
+    acceptTerms: true,
+    readPrivacy: true,
+  });
   return { id: user.id, email, token: session.access_token };
 }
 
@@ -115,7 +123,12 @@ async function main() {
       const board = await call<{ id: string }>(owner.token, 'POST', '/boards', {
         title: `Load ${run}`,
       });
-      const view = await call<{ inviteUrl: string }>(owner.token, 'GET', `/boards/${board.id}`);
+      const view = await call<{ inviteUrl: string }>(
+        owner.token,
+        'PATCH',
+        `/boards/${board.id}/settings`,
+        { sharing: 'editor' },
+      );
       const invite = view.inviteUrl.split('#i=')[1];
       for (const p of people.slice(1))
         await call(p.token, 'POST', `/boards/${board.id}/join`, { token: invite });

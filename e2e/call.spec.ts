@@ -1,5 +1,8 @@
 import { expect, type Page, test } from '@playwright/test';
+import { FEATURES } from '../packages/shared/src/features';
 import { api, boardReady, person } from './helpers';
+
+test.skip(!FEATURES.videoCalls, 'Video calls are disabled in this release');
 
 /**
  * Two people on a board join its call, with Chromium's fake camera and microphone, through the
@@ -29,7 +32,12 @@ test('two people join the call, see each other, and switch microphone', async ({
 
   await host.page.goto(`/b/${board.id}`);
   await boardReady(host.page);
-  const { body: view } = await api<{ inviteUrl: string }>(host.page, 'GET', `/boards/${board.id}`);
+  const { body: view } = await api<{ inviteUrl: string }>(
+    host.page,
+    'PATCH',
+    `/boards/${board.id}/settings`,
+    { sharing: 'editor' },
+  );
   await guest.page.goto(view.inviteUrl);
   await boardReady(guest.page);
 

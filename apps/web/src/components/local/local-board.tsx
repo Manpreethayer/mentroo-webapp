@@ -1,11 +1,13 @@
 'use client';
 
+import { FEATURES } from '@mentroo/shared/constants';
 import '@excalidraw/excalidraw/index.css';
 import { CaptureUpdateAction, Excalidraw, useDevice, WelcomeScreen } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import {
   CircleHelp,
+  CopyPlus,
   Eraser,
   FileText,
   HardDrive,
@@ -23,13 +25,17 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
+import { CollectionSwitcher } from '@/components/app/collection-switcher';
+import { CopyDialog } from '@/components/app/copy-dialog';
 import { NewBoardDialog } from '@/components/app/new-board-dialog';
 import { SearchDialog } from '@/components/app/search-dialog';
 import { NavButton, NavHeading, SidebarContent } from '@/components/app/sidebar';
 import { BoardBrand } from '@/components/board/board-brand';
 import { ShapesTrigger } from '@/components/board/shapes-trigger';
 import { ToolDock } from '@/components/board/tool-dock';
+import { useMenuAction } from '@/components/board/use-menu-action';
 import { LogoMark, Wordmark } from '@/components/logo';
+import { StorageStatus } from '@/components/storage-badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -40,11 +46,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Spinner } from '@/components/ui/spinner';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useMe } from '@/hooks/use-me';
 import { keepPreview } from '@/lib/board-preview';
 import { BoardSync } from '@/lib/board-sync';
 import { applyCanvasBackground } from '@/lib/canvas-background';
+import { collectionPath } from '@/lib/collections';
 import { EMBED_SITES } from '@/lib/embeds';
 import {
   type LocalBoard as Board,
@@ -52,11 +58,13 @@ import {
   deleteBoard,
   getBoard,
   localDocName,
+  markBoardOpened,
   onLocalChange,
   updateBoard,
 } from '@/lib/local/store';
 import { leaveIfMoved } from './account';
 import { ConfirmDialog, NameDialog, SignInToShare } from './dialogs';
+import { warmOfflineCache } from './offline';
 import { useOpenPdf } from './open-pdf';
 
 const HOME = '/dashboard';
@@ -72,17 +80,32 @@ export function LocalBoard({ id }: { id: string }) {
   const [excalidraw, setExcalidraw] = useState<ExcalidrawImperativeAPI | null>(null);
   const [ready, setReady] = useState(false);
   const pdf = useOpenPdf();
+  useEffect(() => warmOfflineCache(), []);
 
   useEffect(() => {
     getBoard(id).then(
       (b) => (!b && leaveIfMoved('board', id) ? undefined : setBoard(b ?? 'missing')),
       () => setBoard('missing'),
     );
+    void markBoardOpened(id).catch(() => {});
     // Moved into the account from another tab: follow it there.
     return onLocalChange(() => {
-      void getBoard(id).then((b) => !b && leaveIfMoved('board', id));
+      void getBoard(id).then((b) => {
+        if (!b) return leaveIfMoved('board', id);
+        setBoard((previous) =>
+          previous &&
+          previous !== 'missing' &&
+          (previous.title !== b.title || previous.collectionId !== b.collectionId)
+            ? b
+            : previous,
+        );
+      });
     });
   }, [id]);
+  const home =
+    board && board !== 'missing' && board.collectionId
+      ? collectionPath(board.collectionId, true)
+      : HOME;
   const title = board && board !== 'missing' ? board.title : '';
   useEffect(() => {
     if (title) document.title = `${title} · Mentroo`;
@@ -106,6 +129,7 @@ export function LocalBoard({ id }: { id: string }) {
       cancelled = true;
       clearTimeout(timer);
       d.off('update', touched);
+      sync.current?.flush();
       void local.destroy();
       d.destroy();
       setDoc(null);
@@ -134,15 +158,32 @@ export function LocalBoard({ id }: { id: string }) {
   const sync = useRef<BoardSync | null>(null);
   useEffect(() => {
     if (!excalidraw || !ready || !doc) return;
-    const s = new BoardSync(doc, excalidraw, boardFiles(id), () =>
-      toast.error('An image could not be saved on this device.'),
-    );
+    const notice = `device-images-${id}`;
+    const s = new BoardSync(doc, excalidraw, boardFiles(id), (images) => {
+      if (!images.failed && !images.downloadFailed) {
+        toast.dismiss(notice);
+        return;
+      }
+      toast.error(
+        images.failed ? 'Image not saved. Free up space and retry.' : 'Image could not be opened.',
+        {
+          id: notice,
+          duration: Infinity,
+          action: { label: 'Retry', onClick: () => s.images.retry() },
+        },
+      );
+    });
     sync.current = s;
     s.loadInitial();
-    const stopPreview = keepPreview(excalidraw, id, (image) => updateBoard(id, { preview: image }));
+    const stopPreview = keepPreview(excalidraw, id, (image) =>
+      updateBoard(id, { preview: image ?? undefined }),
+    );
     const flush = () => s.flush();
     window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
     return () => {
+      toast.dismiss(notice);
+      document.removeEventListener('visibilitychange', flush);
       window.removeEventListener('pagehide', flush);
       stopPreview();
       s.flush();
@@ -190,7 +231,7 @@ export function LocalBoard({ id }: { id: string }) {
       >
         <BoardBrand
           title={title}
-          home={HOME}
+          home={home}
           menu={(trigger) =>
             board && (
               <BoardMenu
@@ -204,7 +245,7 @@ export function LocalBoard({ id }: { id: string }) {
           }
         />
         <ToolDock excalidraw={ready ? excalidraw : null} canDraw dark={dark} />
-        <MobileControls id={id} />
+        <MobileControls id={id} title={title} home={home} />
         <ShapesTrigger />
         {board && (
           <DeviceSheet
@@ -222,27 +263,35 @@ export function LocalBoard({ id }: { id: string }) {
               </span>
             </WelcomeScreen.Center.Logo>
             <WelcomeScreen.Center.Heading>
-              Saved on this device as you draw. Works offline.
+              Saved on this device as you draw.
             </WelcomeScreen.Center.Heading>
             <WelcomeScreen.Center.Menu>
               <WelcomeScreen.Center.MenuItem
-                onSelect={pdf.pick}
-                icon={<FileText className="size-4" strokeWidth={1.75} />}
+                onSelect={() => excalidraw?.setActiveTool({ type: 'freedraw' })}
+                icon={<Pencil className="size-4" strokeWidth={1.75} />}
               >
-                Read a PDF
+                Draw with pen
               </WelcomeScreen.Center.MenuItem>
+              {FEATURES.books && (
+                <WelcomeScreen.Center.MenuItem
+                  onSelect={pdf.pick}
+                  icon={<FileText className="size-4" strokeWidth={1.75} />}
+                >
+                  Read a PDF
+                </WelcomeScreen.Center.MenuItem>
+              )}
               <WelcomeScreen.Center.MenuItemLink
                 href={HOME}
                 icon={<LayoutGrid className="size-4" strokeWidth={1.75} />}
               >
-                Your boards and PDFs
+                {FEATURES.books ? 'Your boards and PDFs' : 'Your boards'}
               </WelcomeScreen.Center.MenuItemLink>
               <WelcomeScreen.Center.MenuItemHelp />
             </WelcomeScreen.Center.Menu>
           </WelcomeScreen.Center>
         </WelcomeScreen>
       </Excalidraw>
-      {pdf.input}
+      {FEATURES.books && pdf.input}
     </div>
   );
 }
@@ -251,17 +300,18 @@ export function LocalBoard({ id }: { id: string }) {
 function Controls({ id }: { id: string }) {
   const [sharing, setSharing] = useState(false);
   return (
-    <div className="flex items-center gap-2">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-flex h-9 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-muted-foreground text-xs shadow-xs">
-            <HardDrive className="size-4 text-brand" aria-hidden />
-            <span className="hidden sm:inline">On this device</span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>Saved in this browser only. Private, and works offline.</TooltipContent>
-      </Tooltip>
-      <Button className="rounded-lg" onClick={() => setSharing(true)}>
+    <div className="flex w-max shrink-0 items-center gap-2">
+      <StorageStatus
+        state="device"
+        icon={HardDrive}
+        label="On this device"
+        hint="Saved only in this browser. Back up your boards before clearing site data."
+      />
+      <Button
+        className="h-11 rounded-xl px-3 max-sm:size-11 sm:h-9"
+        aria-label="Share"
+        onClick={() => setSharing(true)}
+      >
         <Share2 /> <span className="hidden sm:inline">Share</span>
       </Button>
       <SignInToShare open={sharing} onOpenChange={setSharing} what="board" id={id} />
@@ -269,12 +319,22 @@ function Controls({ id }: { id: string }) {
   );
 }
 
-function MobileControls({ id }: { id: string }) {
+function MobileControls({ id, title, home }: { id: string; title: string; home: string }) {
   const device = useDevice();
   if (!device.editor.isMobile) return null;
   return (
-    <div className="absolute top-3 right-3 z-10">
-      <Controls id={id} />
+    <div className="pointer-events-none absolute top-3 right-3 left-16 z-10 flex items-center justify-between gap-2">
+      <Link
+        href={home}
+        aria-label={`Your boards, currently on ${title}`}
+        className="pointer-events-auto flex h-11 min-w-0 items-center gap-2 rounded-xl border bg-card px-2 shadow-xs"
+      >
+        <LogoMark className="size-6" />
+        <span className="truncate font-medium text-foreground text-sm">{title}</span>
+      </Link>
+      <div className="pointer-events-auto">
+        <Controls id={id} />
+      </div>
     </div>
   );
 }
@@ -289,6 +349,7 @@ function useBoardActions({
   excalidraw: ExcalidrawImperativeAPI | null;
   onRenamed: (title: string) => void;
 }) {
+  const [copying, setCopying] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -313,6 +374,7 @@ function useBoardActions({
     excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   };
   const actions = [
+    { key: 'duplicate', icon: <CopyPlus />, label: 'Duplicate board', run: () => setCopying(true) },
     { key: 'rename', icon: <Pencil />, label: 'Rename', run: () => setRenaming(true) },
     { key: 'export', icon: <ImageDown />, label: 'Export', run: () => open('imageExport') },
     { key: 'clear', icon: <Eraser />, label: 'Clear', run: () => setClearing(true) },
@@ -320,13 +382,14 @@ function useBoardActions({
     {
       key: 'delete',
       icon: <Trash2 />,
-      label: 'Delete',
+      label: 'Delete permanently',
       run: () => setDeleting(true),
       destructive: true,
     },
   ];
   const dialogs = (
     <>
+      {copying && <CopyDialog source={board} device close={() => setCopying(false)} />}
       <NameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -349,8 +412,8 @@ function useBoardActions({
         open={deleting}
         onOpenChange={setDeleting}
         title={`Delete “${board.title}”?`}
-        message="It’s erased from this device. This can’t be undone."
-        action="Delete"
+        message="This board is saved only in this browser. You won’t be able to restore it from Deleted."
+        action="Delete permanently"
         onConfirm={async () => {
           await deleteBoard(board.id);
           window.location.assign(HOME);
@@ -367,17 +430,22 @@ function BoardMenu({
   ...props
 }: Parameters<typeof useBoardActions>[0] & { children: React.ReactNode }) {
   const { actions, dialogs } = useBoardActions(props);
+  const menu = useMenuAction();
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
+        <DropdownMenuContent
+          align="start"
+          className="min-w-44"
+          onCloseAutoFocus={menu.onCloseAutoFocus}
+        >
           {actions.map((a) => (
             <Fragment key={a.key}>
               {a.destructive && <DropdownMenuSeparator />}
               <DropdownMenuItem
                 variant={a.destructive ? 'destructive' : 'default'}
-                onSelect={a.run}
+                onSelect={() => menu.select(a.run)}
               >
                 {a.icon} {a.label}
               </DropdownMenuItem>
@@ -417,9 +485,9 @@ function DeviceSheet(props: Parameters<typeof useBoardActions>[0]) {
           variant="outline"
           size="icon"
           aria-label="Open sidebar"
-          title="Your boards and PDFs"
+          title={FEATURES.books ? 'Your boards and PDFs' : 'Your boards'}
           onClick={() => setOpen(true)}
-          className="pointer-events-auto rounded-lg bg-card"
+          className="pointer-events-auto rounded-xl bg-card max-md:size-10"
         >
           <PanelLeft />
         </Button>
@@ -429,6 +497,7 @@ function DeviceSheet(props: Parameters<typeof useBoardActions>[0]) {
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SidebarContent
             me={me}
+            currentHref={`/local/board?id=${props.board.id}`}
             onNewBoard={then(() => setCreating(true))}
             onSearch={then(() => setSearching(true))}
             onNavigate={() => setOpen(false)}
@@ -455,6 +524,9 @@ function DeviceSheet(props: Parameters<typeof useBoardActions>[0]) {
               </div>
             }
           >
+            {props.board.collectionId && (
+              <CollectionSwitcher device id={props.board.collectionId} current={props.board.id} />
+            )}
             {mobile && (
               <>
                 <NavHeading>This board</NavHeading>

@@ -58,7 +58,7 @@ export default function OpenGraphImage() {
         Explain anything, together.
       </div>
       <div style={{ marginTop: 20, fontSize: 30, color: '#5d636c' }}>
-        The whiteboard with the call built in. Draw, talk, read and record.
+        Draw together in real time on a shared whiteboard.
       </div>
     </div>,
     size,

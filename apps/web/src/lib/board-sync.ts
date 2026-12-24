@@ -1,22 +1,20 @@
 import { CaptureUpdateAction, getSceneVersion, reconcileElements } from '@excalidraw/excalidraw';
 import type { RemoteExcalidrawElement } from '@excalidraw/excalidraw/data/reconcile';
 import type { OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types';
-import type {
-  BinaryFileData,
-  BinaryFiles,
-  ExcalidrawImperativeAPI,
-} from '@excalidraw/excalidraw/types';
+import type { BinaryFiles, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import { DOC } from '@mentroo/shared/constants';
 import type * as Y from 'yjs';
 import { batched, FRAME_MS } from './batch';
+import {
+  BoardImages,
+  type FileMeta,
+  type FileStore,
+  type ImageStatus,
+  type Outbox,
+} from './board-images';
 import { blobToDataUrl, dataUrlToBlob } from './data-url';
 
-export type FileMeta = { mimeType: string; created: number };
-
-export interface FileStore {
-  upload(fileId: string, blob: Blob): Promise<void>;
-  download(fileId: string): Promise<Blob>;
-}
+export type { FileMeta, FileStore } from './board-images';
 
 /** Marks our own transactions so we don't echo them back into the canvas. */
 const LOCAL = Symbol('local');
@@ -65,18 +63,19 @@ export class BoardSync {
   /** Shapes others changed, waiting to go on the canvas together. */
   private arrived = new Set<string>();
   private showArrived = batched(() => this.applyArrived(), FRAME_MS);
-  private loadingFiles = new Set<string>();
-  private uploadedFiles = new Set<string>();
+  readonly images: BoardImages;
   private disposers: (() => void)[] = [];
 
   constructor(
     private doc: Y.Doc,
     private api: ExcalidrawImperativeAPI,
-    private fileStore: FileStore,
-    private onFileError?: (err: unknown) => void,
+    fileStore: FileStore,
+    onImages?: (status: ImageStatus) => void,
+    outbox?: Outbox,
   ) {
     this.elements = doc.getMap(DOC.elements);
     this.files = doc.getMap(DOC.files);
+    this.images = new BoardImages(api, this.files, fileStore, onImages, outbox);
 
     const onElements = (event: Y.YMapEvent<OrderedExcalidrawElement>, tx: Y.Transaction) => {
       if (tx.origin === LOCAL) return;
@@ -86,17 +85,14 @@ export class BoardSync {
     this.elements.observe(onElements);
     this.disposers.push(() => this.elements.unobserve(onElements));
 
-    const onFiles = (event: Y.YMapEvent<FileMeta>) => {
-      for (const id of event.keysChanged) if (this.files.has(id)) this.uploadedFiles.add(id);
-      void this.loadMissingFiles();
-    };
+    const onFiles = () => this.images.loadMissing();
     this.files.observe(onFiles);
     this.disposers.push(() => this.files.unobserve(onFiles));
   }
 
   /** Call once the provider has synced: puts the stored board on the canvas. */
   loadInitial() {
-    for (const id of this.files.keys()) this.uploadedFiles.add(id);
+    void this.images.restore();
     const all = [...this.elements.values()];
     this.applyRemote(all);
     // Centre on the work at normal zoom. (Fit-to-content misfires when the canvas hasn't been
@@ -127,7 +123,13 @@ export class BoardSync {
       }, this.sendDelay);
     }
     for (const file of Object.values(files)) {
-      if (!this.uploadedFiles.has(file.id)) void this.uploadFile(file);
+      if (
+        !this.images.knows(file.id) &&
+        elements.some((el) => el.type === 'image' && !el.isDeleted && el.fileId === file.id)
+      ) {
+        this.flush();
+        this.images.add(file);
+      }
     }
   }
 
@@ -166,54 +168,12 @@ export class BoardSync {
     this.api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
     // Where our local copy won (e.g. we were mid-edit), make sure the doc gets it.
     this.pushLocal(this.api.getSceneElementsIncludingDeleted());
-    void this.loadMissingFiles();
-  }
-
-  private async uploadFile(file: BinaryFileData) {
-    this.uploadedFiles.add(file.id);
-    try {
-      const blob = dataUrlToBlob(file.dataURL);
-      await this.fileStore.upload(file.id, blob);
-      this.files.set(file.id, { mimeType: file.mimeType, created: file.created });
-    } catch (err) {
-      this.uploadedFiles.delete(file.id);
-      this.onFileError?.(err);
-    }
-  }
-
-  /** Images referenced by elements that this canvas doesn't have yet. */
-  private async loadMissingFiles() {
-    const have = this.api.getFiles();
-    const wanted = new Set<string>();
-    for (const el of this.api.getSceneElementsIncludingDeleted())
-      if (el.type === 'image' && el.fileId && !el.isDeleted && !have[el.fileId])
-        wanted.add(el.fileId);
-    const loaded: BinaryFileData[] = [];
-    await Promise.all(
-      [...wanted].map(async (id) => {
-        const meta = this.files.get(id);
-        if (!meta || this.loadingFiles.has(id)) return;
-        this.loadingFiles.add(id);
-        try {
-          const blob = await this.fileStore.download(id);
-          loaded.push({
-            id: id as BinaryFileData['id'],
-            mimeType: meta.mimeType as BinaryFileData['mimeType'],
-            created: meta.created,
-            dataURL: (await blobToDataUrl(blob)) as BinaryFileData['dataURL'],
-          });
-        } catch {
-          // Try again on the next change.
-        } finally {
-          this.loadingFiles.delete(id);
-        }
-      }),
-    );
-    if (loaded.length) this.api.addFiles(loaded);
+    this.images.loadMissing();
   }
 
   dispose() {
     this.flush();
+    this.images.dispose();
     this.showArrived.cancel();
     for (const d of this.disposers) d();
   }

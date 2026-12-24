@@ -14,7 +14,7 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
   return (
     <MessagePage
       title="Something went wrong"
-      message="Boards save as you draw, so your work is safe. Try again, or reload the page."
+      message="Try again first. Reloading the page may discard unsaved changes."
     >
       <Button onClick={retry}>Try again</Button>
       <Button variant="outline" asChild>

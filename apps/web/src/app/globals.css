@@ -42,6 +42,8 @@
 
   --highlight: oklch(0.83 0.15 78);
   --highlight-foreground: oklch(0.28 0.06 60);
+  --cloud: oklch(0.45 0.115 155);
+  --device: oklch(0.48 0.145 48);
   --success: oklch(0.52 0.14 132);
   --success-foreground: oklch(0.99 0.01 125);
   --warning: oklch(0.96 0.05 85);
@@ -83,6 +85,8 @@
 
   --highlight: oklch(0.84 0.14 80);
   --highlight-foreground: oklch(0.24 0.05 60);
+  --cloud: oklch(0.82 0.15 155);
+  --device: oklch(0.82 0.135 63);
   --success: oklch(0.9 0.2 127);
   --success-foreground: oklch(0.2 0.03 130);
   --warning: oklch(0.3 0.06 75);
@@ -126,6 +130,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-highlight: var(--highlight);
   --color-highlight-foreground: var(--highlight-foreground);
+  --color-cloud: var(--cloud);
+  --color-device: var(--device);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
@@ -298,9 +304,78 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
     visibility 0s 200ms;
 }
 
-/* On phones Excalidraw's hints sit under our row of controls at the top: move them below it. */
+/* Keep the welcome actions readable on paper and in dark mode. */
+.board-canvas .excalidraw .welcome-screen-center__heading {
+  color: var(--muted-foreground);
+  font:
+    400 1rem / 1.45 var(--font-geist-sans),
+    sans-serif;
+  max-width: min(18rem, 80vw);
+  overflow-wrap: anywhere;
+}
+.board-canvas .excalidraw .welcome-screen-menu-item {
+  color: var(--foreground);
+  border-radius: 0.8rem;
+  min-height: 2.75rem;
+}
+.board-canvas .excalidraw .welcome-screen-menu-item:has(.lucide-pencil) {
+  background: var(--brand-fill);
+  color: var(--brand-fill-foreground);
+  font-weight: 600;
+  box-shadow:
+    inset 0 -2px 0 #0001,
+    0 3px 6px #0001;
+}
+.board-canvas .excalidraw .welcome-screen-menu-item:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* Leave the native edit, undo and redo actions intact. The style sheet replaces
+   the dock while open so its bottom rows remain reachable on small screens. */
+.board-canvas .excalidraw--mobile:has(.App-mobile-menu) [data-drawing-dock] {
+  visibility: hidden;
+}
+.board-canvas .excalidraw--mobile .App-bottom-bar {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.board-canvas .excalidraw--mobile .App-bottom-bar > .Island:not(:has(.App-mobile-menu)) {
+  align-self: flex-end;
+  min-width: 0;
+  width: fit-content;
+  margin-inline: auto;
+  border-radius: 1rem;
+}
+.board-canvas .excalidraw--mobile .App-bottom-bar .App-toolbar-content {
+  padding: 0.25rem;
+}
+.board-canvas .excalidraw--mobile .App-bottom-bar .App-toolbar-content .ToolIcon_type_button--show,
+.board-canvas
+  .excalidraw--mobile
+  .App-bottom-bar
+  .App-toolbar-content
+  .ToolIcon_type_button--show
+  .ToolIcon__icon {
+  width: 2.625rem;
+  height: 2.625rem;
+}
 .board-canvas .excalidraw--mobile .HintViewer {
-  margin-top: 2.25rem;
+  display: none;
+}
+@media (max-height: 500px) {
+  .board-canvas .excalidraw .welcome-screen-center {
+    display: none;
+  }
+}
+@media (min-width: 680px) and (max-height: 500px) {
+  .board-canvas .excalidraw--mobile .App-bottom-bar > .Island:not(:has(.App-mobile-menu)) {
+    margin-right: 0;
+  }
+  .board-canvas .excalidraw--mobile [data-drawing-dock] {
+    left: 1rem;
+    translate: none;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* Our ToolDock replaces Excalidraw's toolbar (its tools, shortcuts and panel all still work). */
@@ -325,7 +400,31 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
   background-color: var(--accent) !important;
 }
 
-/* The menu, Library and Help buttons: cards with a border, like our outline buttons. */
+/* Help is portalled to the body. Keep the shortcut guide and its close control. */
+.excalidraw.excalidraw-modal-container .HelpDialog .HelpDialog__header {
+  display: none;
+}
+
+/* Excalidraw supplies icon-only tabs. Target the controlled panels by name
+   so the labels stay with their tabs even if the order changes. */
+.board-canvas .excalidraw .default-sidebar .sidebar-triggers .sidebar-tab-trigger {
+  width: auto;
+  gap: 0.375rem;
+  padding-inline: 0.55rem;
+  font: 500 0.8125rem var(--ui-font);
+}
+.board-canvas .excalidraw .sidebar-tab-trigger[aria-controls$="-content-search"]::after {
+  content: "Search";
+}
+.board-canvas .excalidraw .sidebar-tab-trigger[aria-controls$="-content-library"]::after {
+  content: "Shapes";
+}
+.board-canvas .excalidraw .sidebar-tab-trigger[aria-selected="true"] {
+  background: var(--brand-fill);
+  color: var(--brand-fill-foreground);
+}
+
+/* The menu, Shapes and Help buttons use the same treatment as our outline buttons. */
 .board-canvas .excalidraw .dropdown-menu-button,
 .board-canvas .excalidraw .sidebar-trigger,
 .board-canvas .excalidraw .help-icon {
@@ -336,6 +435,10 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
 .board-canvas .excalidraw .sidebar-trigger:hover,
 .board-canvas .excalidraw .help-icon:hover {
   background-color: var(--accent);
+}
+.board-canvas .excalidraw .sidebar-trigger__label-element input:focus-visible + .sidebar-trigger {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* Menus like shadcn's dropdown: rounded, bordered, a little padding, rounded items. */
@@ -355,6 +458,19 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
  */
 .board-canvas .excalidraw-container {
   overflow: clip;
+}
+
+/* Keep Excalidraw's native grab, text, laser and resize cursors intact. */
+.board-canvas .excalidraw__canvas.interactive[style*="cursor: crosshair"] {
+  /* biome-ignore lint/complexity/noImportantStyles: Excalidraw sets its crosshair inline. */
+  cursor: var(--ink-cursor, crosshair) !important;
+}
+
+[data-sketch-tool="Select"] [data-stroke] {
+  cursor: grab;
+}
+[data-sketch-tool="Select"]:active {
+  cursor: grabbing;
 }
 
 /* ------------------------------------------------------------------ landing page */
@@ -732,6 +848,7 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
   background: color-mix(in srgb, var(--highlight) 60%, transparent);
   border-radius: 2px;
 }
+[data-sketch-tool="Eraser"],
 .reader-eraser {
   cursor:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='8' fill='white' fill-opacity='.6' stroke='%2315181e' stroke-width='1.5'/%3E%3C/svg%3E")
@@ -778,4 +895,24 @@ body > .excalidraw.excalidraw-eye-dropper-backdrop.theme--dark {
     transparent 1px
   );
   background-size: 14px 14px;
+}
+
+/* On desktop the action takes the timestamp's place without shifting the title.
+   Touch and hybrid devices keep both visible. */
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .recent-row time {
+    min-width: 2rem;
+    margin-right: 0.5rem;
+  }
+  .recent-row:is(:hover, :focus-within, :has(.recent-trigger[aria-expanded="true"])) time {
+    opacity: 0;
+  }
+  .recent-row .recent-trigger {
+    position: absolute;
+    right: 0.25rem;
+  }
+  .recent-row:not(:hover, :focus-within) .recent-trigger:not([aria-expanded="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }

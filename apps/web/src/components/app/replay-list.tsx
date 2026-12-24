@@ -1,6 +1,7 @@
 'use client';
 
 import type { SessionListItem } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import { Mic, PlayCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect } from 'react';
@@ -36,7 +37,11 @@ export function ReplayList() {
       <SignInPrompt
         title="Recordings"
         icon={<PlayCircle />}
-        message="Record a board with its call to watch it later, here. Recording needs an account: sign in, then press Record on a board."
+        message={
+          FEATURES.audioCalls
+            ? 'Record a board with its call to watch it later, here. Recording needs an account: sign in, then press Record on a board.'
+            : 'Sign in to find your board recordings here.'
+        }
       />
     );
 
@@ -56,8 +61,9 @@ export function ReplayList() {
         <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
           <h2 className="font-medium">Nothing recorded yet</h2>
           <p className="mt-1 max-w-md text-muted-foreground text-sm">
-            Press Record on a board to keep the drawing, and the call’s sound while the host is on
-            the call. It shows up here when you stop.
+            Press Record on a board to keep the drawing
+            {FEATURES.audioCalls && ', and the call’s sound while the host is on the call'}. It
+            shows up here when you stop.
           </p>
         </div>
       ) : (

@@ -15,18 +15,22 @@ import {
   type CollabEvent,
   colorFor,
   DOC,
+  FEATURES,
   LIMITS,
   type Me,
   type Presence,
 } from '@mentroo/shared';
 import {
+  AlertCircle,
   BookOpen,
-  CloudCheck,
+  Cloud,
   CloudOff,
   CloudUpload,
   History,
   LoaderCircle,
   Megaphone,
+  Pencil,
+  Share2,
   X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -35,26 +39,31 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { toast } from 'sonner';
 import type { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
+import { useBoardsChanged } from '@/components/app/board-events';
 import { LogoMark, Wordmark } from '@/components/logo';
 import { RoomReader } from '@/components/reader/reader';
+import { MembersDialog } from '@/components/sharing/access';
+import { StorageStatus } from '@/components/storage-badge';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useOnline } from '@/hooks/use-online';
 import { api } from '@/lib/api';
 import { batched, FRAME_MS } from '@/lib/batch';
+import { type ImageStatus, imageOutbox } from '@/lib/board-images';
 import { keepPreview } from '@/lib/board-preview';
 import { BoardSync } from '@/lib/board-sync';
 import { BoardCall } from '@/lib/call';
 import { applyCanvasBackground } from '@/lib/canvas-background';
+import { collectionPath } from '@/lib/collections';
 import { EMBED_SITES } from '@/lib/embeds';
 import { env } from '@/lib/env';
 import { libraryAdapter, nameThisTab } from '@/lib/library';
 import { inviteToOwnBoard } from '@/lib/local/start';
-import { keepLocally } from '@/lib/local-boards';
+import { clearPendingDrawing, keepLocally, markPending, trackDrawing } from '@/lib/local-boards';
 import { collaboratorsFrom, PresenceSync } from '@/lib/presence';
 import { RoomFollow } from '@/lib/room-follow';
 import { accessToken } from '@/lib/supabase';
-import { cn } from '@/lib/utils';
 import { ClaimBanner, GuestBanner, SavePrompt } from './banners';
 import { BoardBrand, BoardMark } from './board-brand';
 import { BoardMenu, BoardSheet } from './board-sheet';
@@ -74,12 +83,23 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   const { resolvedTheme } = useTheme();
   const dark = resolvedTheme === 'dark';
   const [board, setBoard] = useState(initialBoard);
+  useBoardsChanged(
+    useCallback(
+      (change) => {
+        if (change?.id === initialBoard.id) setBoard((previous) => ({ ...previous, ...change }));
+      },
+      [initialBoard.id],
+    ),
+  );
   const [excalidraw, setExcalidraw] = useState<ExcalidrawImperativeAPI | null>(null);
   const [status, setStatus] = useState<Status>('connecting');
   const [synced, setSynced] = useState(false);
-  const [session, setSession] = useState(initialBoard.activeSession);
+  const [session, setSession] = useState(FEATURES.recordings ? initialBoard.activeSession : null);
+  const [sharing, setSharing] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const [savePrompt, setSavePrompt] = useState<string | null>(null);
+  const [images, setImages] = useState<ImageStatus | null>(null);
   const syncRef = useRef<BoardSync | null>(null);
   const [presence, setPresence] = useState<PresenceSync | null>(null);
   const presentation = usePresence(presence);
@@ -105,7 +125,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   const [conn, setConn] = useState<{
     doc: Y.Doc;
     provider: HocuspocusProvider;
-    call: BoardCall;
+    call: BoardCall | null;
     local: IndexeddbPersistence;
   } | null>(null);
   // The board from this browser's copy, before the server answers (only if there is one).
@@ -120,23 +140,25 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
       url: env.collabUrl,
       name: initialBoard.id,
       document: doc,
-      token: async () => (await accessToken()) ?? '',
+      token: async () => (await accessToken(me.id)) ?? '',
     });
-    const call = new BoardCall(
-      initialBoard.id,
-      provider.awareness as NonNullable<typeof provider.awareness>,
-    );
+    const call = FEATURES.audioCalls
+      ? new BoardCall(initialBoard.id, provider.awareness as NonNullable<typeof provider.awareness>)
+      : null;
+    const stopTracking = trackDrawing(local, provider);
     setConn({ doc, provider, call, local });
     return () => {
-      call.leave();
+      call?.leave();
       syncRef.current?.dispose();
       syncRef.current = null;
+      stopTracking();
       provider.destroy();
       void local.destroy();
       doc.destroy();
       setConn(null);
       setSynced(false);
       setLocalReady(false);
+      setImages(null);
     };
   }, [initialBoard.id, me.id]);
   const doc = conn?.doc ?? null;
@@ -164,16 +186,23 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               ? 'connecting'
               : 'offline',
       );
-    const onSynced = () => setSynced(true);
+    const onSynced = () => {
+      setSynced(true);
+      syncRef.current?.images.retry();
+    };
     const onDenied = ({ reason }: { reason: string }) =>
       setStatus(reason === 'board_full' ? 'full' : 'denied');
     const onStateless = ({ payload }: { payload: string }) => {
       const event = JSON.parse(payload) as CollabEvent;
-      if (event.type === 'session.started') {
+      if (FEATURES.recordings && event.type === 'session.started') {
         setSession({ id: event.sessionId, startedAt: event.startedAt, endsAt: event.endsAt });
         if (!isOwner) announceRecording(`${initialBoard.ownerName} started recording`);
       }
       if (event.type === 'board.removed') {
+        if (local) {
+          markPending(local.name, false);
+          clearPendingDrawing(local.name);
+        }
         void local?.clearData();
         call?.leave();
         provider.destroy();
@@ -186,6 +215,10 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
           description: 'You can unmute yourself when you want to speak.',
         });
       }
+      if (event.type === 'board.cloning')
+        setBoard((b) => ({ ...b, allowCloning: event.allowCloning }));
+      if (event.type === 'board.permission')
+        setBoard((b) => ({ ...b, everyoneCanDraw: event.canDraw }));
       if (event.type === 'board.settings') {
         setBoard((b) => ({ ...b, everyoneCanDraw: event.everyoneCanDraw }));
         if (!isOwner)
@@ -197,7 +230,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               : 'View-only for now',
           );
       }
-      if (event.type === 'session.ended') {
+      if (FEATURES.recordings && event.type === 'session.ended') {
         setSession((l) => (l?.id === event.sessionId ? null : l));
         if (!isOwner) toast.message('Recording stopped. Find it under Recordings.');
       }
@@ -218,14 +251,26 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   // A reading room is named after its book.
   const boardName =
     isOwner || board.kind === 'reading' ? board.title : `${board.ownerName}’s board`;
-  const home = me.isGuest ? '/' : '/dashboard';
+  const home = board.collection
+    ? collectionPath(board.collection.id)
+    : me.isGuest
+      ? '/'
+      : isOwner
+        ? '/dashboard'
+        : '/dashboard/shared';
   useEffect(() => {
-    document.title = `${boardName} · Mentroo`;
+    const previousTitle = document.title;
+    const title = `${boardName} · Mentroo`;
+    document.title = title;
+    return () => {
+      if (document.title === title) document.title = previousTitle;
+    };
   }, [boardName]);
 
   // Arriving while a session is being recorded: say so before anything else.
   useEffect(() => {
-    if (!isOwner && initialBoard.activeSession) announceRecording('Recording is on');
+    if (FEATURES.recordings && !isOwner && initialBoard.activeSession)
+      announceRecording('Recording is on');
   }, [isOwner, initialBoard.activeSession]);
 
   // Shape libraries: saved in this browser; ones installed from libraries.excalidraw.com come
@@ -279,10 +324,17 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     };
   }, [excalidraw, excalidrawReady]);
 
+  useEffect(() => {
+    if (!images?.unsafe) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [images?.unsafe]);
+
+  const boardReady = synced || localReady;
   // Canvas ↔ doc, once both are ready.
   useEffect(() => {
-    if (!excalidraw || !excalidrawReady || !(synced || localReady) || !doc || syncRef.current)
-      return;
+    if (!excalidraw || !excalidrawReady || !boardReady || !doc || !local) return;
     const sync = new BoardSync(
       doc,
       excalidraw,
@@ -290,19 +342,32 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
         upload: (fileId, blob) => api.uploadFile(board.id, fileId, blob).then(() => {}),
         download: async (fileId) => {
           const { url } = await api.fileUrl(board.id, fileId);
-          const res = await fetch(url);
+          const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
           if (!res.ok) throw new Error('download failed');
           return res.blob();
         },
       },
-      (err) => toast.error(err instanceof Error ? err.message : 'An image could not be uploaded.'),
+      setImages,
+      imageOutbox(local),
     );
     syncRef.current = sync;
     sync.loadInitial();
     const flush = () => sync.flush();
+    const retry = () => sync.images.retry();
+    const visibility = () => (document.hidden ? flush() : retry());
     window.addEventListener('pagehide', flush);
-    return () => window.removeEventListener('pagehide', flush);
-  }, [excalidraw, excalidrawReady, synced, localReady, doc, board.id]);
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', visibility);
+      if (syncRef.current === sync) {
+        sync.dispose();
+        syncRef.current = null;
+      }
+    };
+  }, [excalidraw, excalidrawReady, boardReady, doc, local, board.id]);
 
   // The board's card picture on the dashboard, from anyone who can draw.
   useEffect(() => {
@@ -351,15 +416,16 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     [excalidraw],
   );
 
-  const recorder = useSessionRecorder({ enabled: isOwner, session, call });
+  const recorder = useSessionRecorder({ enabled: FEATURES.recordings && isOwner, session, call });
 
   async function startSession() {
     try {
       const l = await api.startSession(board.id);
       setSession({ id: l.id, startedAt: l.startedAt, endsAt: null });
       toast.message('Recording', {
-        description:
-          call?.snapshot.status === 'joined'
+        description: !FEATURES.audioCalls
+          ? 'Everyone on the board can see that recording is on.'
+          : call?.snapshot.status === 'joined'
             ? 'Everything here and the call’s sound. Everyone can see that it’s on.'
             : 'Join the call to record its sound too. Everyone can see that it’s on.',
       });
@@ -392,7 +458,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
     if (!board.inviteUrl) return;
     try {
       await navigator.clipboard.writeText(board.inviteUrl);
-      toast.success('Invite link copied');
+      toast.success(board.collection ? 'Individual board invite copied' : 'Invite link copied');
     } catch {
       // Clipboard blocked (permissions, some in-app browsers): show the link to copy by hand.
       toast.message('Share this link to invite people', {
@@ -405,6 +471,8 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   // The top bar's controls: beside Excalidraw's toolbar on wide screens, in their own row
   // under it on phones (one row there would push both off the edges).
   const boardActions = {
+    copySource: board.kind === 'board' && (isOwner || board.allowCloning) ? board : undefined,
+    collection: board.collection,
     me,
     boardId: board.id,
     isOwner,
@@ -414,9 +482,18 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
   const menu = <BoardSheet {...boardActions} />;
 
   const controls = (
-    <div className="flex items-center gap-2">
-      <SaveStatus status={status} provider={provider} canDraw={canDraw} />
+    <div className="flex w-max shrink-0 items-center gap-2">
+      <SaveStatus
+        status={status}
+        provider={provider}
+        canDraw={canDraw}
+        images={images}
+        ready={reading || images !== null}
+        retry={() => syncRef.current?.images.retry()}
+      />
       <PeoplePanel
+        open={peopleOpen}
+        onOpenChange={setPeopleOpen}
         board={board}
         meId={me.id}
         awareness={awareness}
@@ -432,14 +509,33 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
       ) : (
         isOwner && <PresentButton presence={presence} snapshot={presentation} />
       )}
-      <SessionControls
-        session={session}
-        isOwner={isOwner}
-        recording={recorder.recording}
-        onStart={startSession}
-        onEnd={endSession}
-      />
-      {reading && (
+      {sharing && isOwner && (
+        <MembersDialog
+          target={{ kind: 'board', item: board, changed: setBoard }}
+          close={() => setSharing(false)}
+        />
+      )}
+      {isOwner && (
+        <Button
+          aria-label="Share"
+          title="Share and manage access"
+          className="h-9 px-2.5 max-sm:size-11"
+          onClick={() => (reading ? setPeopleOpen(true) : setSharing(true))}
+        >
+          <Share2 />
+          <span className="hidden lg:inline">Share</span>
+        </Button>
+      )}
+      {FEATURES.recordings && (
+        <SessionControls
+          session={session}
+          isOwner={isOwner}
+          recording={recorder.recording}
+          onStart={startSession}
+          onEnd={endSession}
+        />
+      )}
+      {FEATURES.recordings && reading && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -481,8 +577,11 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
             : 'You’re no longer on this board'}
         </h1>
         <p className="text-muted-foreground">
-          It was deleted, or the host removed you. Ask them for a new invite link if you need it.
+          The board was deleted or your access changed. Ask the owner for a new link.
         </p>
+        <Button className="mt-3" asChild>
+          <a href={me.isGuest ? '/' : '/dashboard'}>{me.isGuest ? 'Home' : 'My boards'}</a>
+        </Button>
       </div>
     );
 
@@ -519,7 +618,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               onLeave={invitedGuest ? inviteToOwnBoard : undefined}
             />
           )}
-          {panel && (
+          {FEATURES.recordings && panel && (
             <SessionsPanel
               boardId={board.id}
               isGuestOwner={me.isGuest && isOwner}
@@ -527,7 +626,9 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               onClose={() => setPanel(false)}
             />
           )}
-          {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
+          {FEATURES.recordings && savePrompt && (
+            <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />
+          )}
         </div>
       </div>
     );
@@ -596,7 +697,15 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
                 </WelcomeScreen.Center.Logo>
                 <WelcomeScreen.Center.Heading>{boardName}</WelcomeScreen.Center.Heading>
                 <WelcomeScreen.Center.Menu>
-                  {!me.isGuest && (
+                  {canDraw && (
+                    <WelcomeScreen.Center.MenuItem
+                      onSelect={() => excalidraw?.setActiveTool({ type: 'freedraw' })}
+                      icon={<Pencil className="size-4" strokeWidth={1.75} />}
+                    >
+                      Draw with pen
+                    </WelcomeScreen.Center.MenuItem>
+                  )}
+                  {FEATURES.books && !me.isGuest && (
                     <WelcomeScreen.Center.MenuItemLink
                       href="/dashboard/books"
                       icon={<BookOpen className="size-4" strokeWidth={1.75} />}
@@ -618,7 +727,7 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
             />
           )}
           <PresentBar presence={presence} snapshot={presentation} hasSelection={hasSelection} />
-          {panel && (
+          {FEATURES.recordings && panel && (
             <SessionsPanel
               boardId={board.id}
               isGuestOwner={me.isGuest && isOwner}
@@ -626,84 +735,125 @@ export function BoardRoom({ initialBoard, me }: { initialBoard: Board; me: Me })
               onClose={() => setPanel(false)}
             />
           )}
-          {savePrompt && <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />}
+          {FEATURES.recordings && savePrompt && (
+            <SavePrompt boardId={board.id} onClose={() => setSavePrompt(null)} />
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-/** How long changes must wait for the server before "Saving…" shows (so it doesn't flicker per stroke). */
-const SAVING_AFTER_MS = 700;
-
-/**
- * Whether the board is saved, like a document's save status. (Not a "Live" dot: that read as
- * broadcasting, or as a session being recorded.) Saved means the server has every change;
- * offline, changes are kept on this device and save when the connection is back.
- */
 function SaveStatus({
   status,
   provider,
   canDraw,
+  images,
+  ready,
+  retry,
 }: {
   status: Status;
   provider: HocuspocusProvider | null;
   canDraw: boolean;
+  images: ImageStatus | null;
+  ready: boolean;
+  retry: () => void;
 }) {
-  const [saving, setSaving] = useState(false);
+  const online = useOnline();
+  const [saving, setSaving] = useState(true);
 
   useEffect(() => {
     if (!provider) return;
     let timer: number | undefined;
-    const onUnsynced = ({ number }: { number: number }) => {
+    // Show pending writes immediately. Wait for a pause before returning to Saved.
+    const update = () => {
       window.clearTimeout(timer);
-      if (number > 0) timer = window.setTimeout(() => setSaving(true), SAVING_AFTER_MS);
-      else setSaving(false);
+      if (!provider.isSynced || provider.hasUnsyncedChanges) setSaving(true);
+      else timer = window.setTimeout(() => setSaving(false), 400);
     };
-    provider.on('unsyncedChanges', onUnsynced);
+    provider.on('unsyncedChanges', update);
+    provider.on('synced', update);
+    update();
     return () => {
-      provider.off('unsyncedChanges', onUnsynced);
+      provider.off('unsyncedChanges', update);
+      provider.off('synced', update);
       window.clearTimeout(timer);
     };
   }, [provider]);
 
-  const [Icon, label, hint, tone] =
-    status === 'connecting'
-      ? [LoaderCircle, 'Connecting', 'Connecting…', 'animate-spin']
-      : status === 'offline'
-        ? [
-            CloudOff,
-            'Offline',
-            canDraw
-              ? 'You’re offline. Your changes are kept on this device and save when you’re back.'
-              : 'You’re offline. You’ll catch up when you’re back.',
-            'text-destructive',
-          ]
-        : !canDraw
-          ? [CloudCheck, 'Connected', 'Connected. You see changes as they’re made.', 'text-brand']
-          : saving
-            ? [CloudUpload, 'Saving…', 'Saving your latest changes…', 'animate-pulse']
-            : [
-                CloudCheck,
-                'Saved',
-                'All changes saved. Everyone sees them as they happen.',
-                'text-brand',
-              ];
-
+  const offline = !online || status === 'offline';
+  const count = images?.pending ?? 0;
+  const pending = count === 1 ? '1 image' : `${count} images`;
+  const issue = images?.unsafe
+    ? 'Image storage unavailable'
+    : !online
+      ? null
+      : images?.failed
+        ? `${pending} pending`
+        : images?.downloadFailed
+          ? 'Image unavailable'
+          : null;
+  if (issue)
+    return (
+      <StorageStatus
+        icon={AlertCircle}
+        label={issue}
+        state="error"
+        retry={retry}
+        hint={
+          images?.unsafe
+            ? 'Keep this tab open. Free up space on your device and retry.'
+            : 'Retry image transfer'
+        }
+      />
+    );
+  if (offline)
+    return (
+      <StorageStatus
+        icon={CloudOff}
+        label={count ? `Offline · ${pending} pending` : 'Offline'}
+        hint={
+          canDraw
+            ? 'Changes will sync when you reconnect. Reopen this board to resume pending uploads.'
+            : 'You’ll catch up when you’re back.'
+        }
+        state="device"
+      />
+    );
+  if (count)
+    return (
+      <StorageStatus
+        icon={CloudUpload}
+        label={`Uploading ${pending}`}
+        hint="Keep this board open to finish uploading."
+        state="pending"
+      />
+    );
+  if (status !== 'live' || !ready || !provider?.isSynced)
+    return (
+      <StorageStatus
+        icon={LoaderCircle}
+        label="Connecting"
+        hint="Connecting to the board…"
+        state="pending"
+      />
+    );
+  if (canDraw && saving)
+    return (
+      <StorageStatus
+        icon={CloudUpload}
+        label="Saving…"
+        hint="Syncing your latest changes…"
+        state="pending"
+      />
+    );
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          role="status"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-muted-foreground text-xs shadow-xs"
-        >
-          <Icon className={cn('size-4 shrink-0', tone)} aria-hidden />
-          <span className="hidden sm:inline">{label}</span>
-          <span className="sr-only sm:hidden">{label}</span>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{hint}</TooltipContent>
-    </Tooltip>
+    <StorageStatus
+      icon={Cloud}
+      label={canDraw ? 'Saved' : 'Connected'}
+      hint={canDraw ? 'All changes synced to the cloud.' : 'You see changes as they’re made.'}
+      state="cloud"
+    />
   );
 }
 
@@ -772,8 +922,9 @@ function announceRecording(title: string) {
   toast.message(title, {
     id: 'recording',
     duration: 12_000,
-    description:
-      'What’s on screen, and the call’s sound while the host is on the call. Everyone here can watch it later.',
+    description: FEATURES.audioCalls
+      ? 'What’s on screen, and the call’s sound while the host is on the call. Everyone here can watch it later.'
+      : 'Everyone on this board can watch the drawing later.',
   });
 }
 

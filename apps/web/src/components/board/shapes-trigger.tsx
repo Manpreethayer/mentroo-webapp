@@ -9,7 +9,11 @@ import { Shapes } from 'lucide-react';
  */
 export function ShapesTrigger() {
   return (
-    <DefaultSidebar.Trigger title="Shapes" icon={<Shapes className="size-4" strokeWidth={1.75} />}>
+    <DefaultSidebar.Trigger
+      title="Shapes"
+      tab="library"
+      icon={<Shapes className="size-4" strokeWidth={1.75} />}
+    >
       Shapes
     </DefaultSidebar.Trigger>
   );

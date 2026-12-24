@@ -25,6 +25,7 @@ import {
   SharedBook,
   Uuid,
 } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { currentUser, ensureProfile } from '../access';
@@ -55,18 +56,21 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
   /** The books as the client sees them, with this person's progress in each. */
   async function views(rows: Row[], userId: string): Promise<Book[]> {
     if (!rows.length) return [];
-    const notes = await db
-      .select({ bookId: bookNotebooks.bookId, state: bookNotebooks.state })
-      .from(bookNotebooks)
-      .where(
-        and(
-          eq(bookNotebooks.userId, userId),
-          inArray(
-            bookNotebooks.bookId,
-            rows.map((r) => r.id),
-          ),
-        ),
-      );
+    const notes =
+      !FEATURES.studyProgress && !FEATURES.flashcards
+        ? []
+        : await db
+            .select({ bookId: bookNotebooks.bookId, state: bookNotebooks.state })
+            .from(bookNotebooks)
+            .where(
+              and(
+                eq(bookNotebooks.userId, userId),
+                inArray(
+                  bookNotebooks.bookId,
+                  rows.map((r) => r.id),
+                ),
+              ),
+            );
     const states = new Map(notes.map((n) => [n.bookId, n.state]));
     const now = Date.now();
     return Promise.all(
@@ -93,7 +97,13 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
     const [row] = await db
       .select()
       .from(books)
-      .where(and(eq(books.id, bookId), eq(books.ready, true), bookReadableBy(userId)));
+      .where(
+        and(
+          eq(books.id, bookId),
+          eq(books.ready, true),
+          FEATURES.readingRooms ? bookReadableBy(userId) : eq(books.ownerId, userId),
+        ),
+      );
     if (!row) throw new HttpError(404, 'not_found', 'That PDF isn’t here any more.');
     return row;
   }
@@ -289,6 +299,7 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
   );
 
   /* ---------------------------------------------------------------- reading together */
+  if (!FEATURES.readingRooms) return;
 
   /**
    * Read a book with others: its reading room (made the first time). A room has what a board

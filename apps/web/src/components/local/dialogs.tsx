@@ -1,5 +1,6 @@
 'use client';
 
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import { Cloud, Mic, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -22,7 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Spinner } from '@/components/ui/spinner';
 import { moveBoard, moveBook } from '@/lib/local/move';
 import { getBoard, getBook } from '@/lib/local/store';
@@ -75,6 +76,7 @@ export function NameDialog({
   onSave: (name: string) => Promise<void> | void;
 }) {
   const [name, setName] = useState(value);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (open) setName(value);
   }, [open, value]);
@@ -86,27 +88,34 @@ export function NameDialog({
           onSubmit={async (e) => {
             e.preventDefault();
             const v = name.trim();
-            if (!v) return;
-            await onSave(v);
-            onOpenChange(false);
+            if (!v || busy) return;
+            setBusy(true);
+            try {
+              await onSave(v);
+              onOpenChange(false);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Could not save the name.');
+            } finally {
+              setBusy(false);
+            }
           }}
         >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <Input
+          <LimitedInput
+            limit={LIMITS.boardTitle}
             aria-label="Name"
             value={name}
-            maxLength={80}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             autoFocus
           />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name.trim()}>
-              Save
+            <Button type="submit" disabled={busy || !name.trim()}>
+              {busy && <Spinner />} Save
             </Button>
           </DialogFooter>
         </form>
@@ -181,10 +190,12 @@ export function SignInToShare({
               ? 'Invite people to draw with you, live'
               : 'Read it with others, page by page'}
           </li>
-          <li className="flex gap-2.5">
-            <Mic className="mt-0.5 size-4 shrink-0 text-brand" />
-            Talk on a call and record it to watch later
-          </li>
+          {FEATURES.audioCalls && FEATURES.recordings && (
+            <li className="flex gap-2.5">
+              <Mic className="mt-0.5 size-4 shrink-0 text-brand" />
+              Talk on a call and record it to watch later
+            </li>
+          )}
           <li className="flex gap-2.5">
             <Cloud className="mt-0.5 size-4 shrink-0 text-brand" />
             Use it from any browser or device

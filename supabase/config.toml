@@ -444,15 +444,15 @@ skip_nonce_check = false
 # Email OTP: send a 6-digit code instead of a magic link (links break across devices and
 # in-app browsers). Hosted environments get the same template via Terraform.
 [auth.email.template.magic_link]
-subject = "Your Mentroo login code"
+subject = "Your Mentroo sign-in code"
 content_path = "./supabase/templates/otp.html"
 
 [auth.email.template.confirmation]
-subject = "Your Mentroo login code"
+subject = "Your Mentroo sign-in code"
 content_path = "./supabase/templates/otp.html"
 
 # A room guest (anonymous sign-in) creating an account confirms their email with the same
 # 6-digit code; the account keeps the guest's id.
 [auth.email.template.email_change]
-subject = "Your Mentroo sign-up code"
+subject = "Verify your email for Mentroo"
 content_path = "./supabase/templates/otp.html"

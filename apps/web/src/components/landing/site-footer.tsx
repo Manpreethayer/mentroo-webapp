@@ -1,3 +1,4 @@
+import { FEATURES } from '@mentroo/shared/constants';
 import Link from 'next/link';
 import { Logo } from '@/components/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -20,6 +21,7 @@ const COLUMNS: { title: string; links: [string, string][] }[] = [
     title: 'Get started',
     links: [
       ['Your boards', '/dashboard'],
+      ['Create your page', '/dashboard/page'],
       ['Your library', '/dashboard/books'],
       ['Sign in', '/login'],
     ],
@@ -29,6 +31,10 @@ const COLUMNS: { title: string; links: [string, string][] }[] = [
     links: [
       ['Privacy', '/privacy'],
       ['Terms', '/terms'],
+      ['Acceptable use', '/acceptable-use'],
+      ['Security', '/security'],
+      ['Report abuse', '/report-abuse'],
+      ['Subprocessors', '/subprocessors'],
     ],
   },
 ];
@@ -36,31 +42,42 @@ const COLUMNS: { title: string; links: [string, string][] }[] = [
 export function SiteFooter() {
   return (
     <footer className="border-t bg-card/40">
-      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 sm:grid-cols-2 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 sm:grid-cols-2 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
         <div className="space-y-4 sm:col-span-2 lg:col-span-1">
           <Logo />
           <p className="max-w-xs text-muted-foreground text-sm leading-relaxed">
-            Explain anything, together. Draw, talk and read on one board, and keep it to watch
-            again.
+            {FEATURES.audiencePages
+              ? 'Explain anything, together. Draw, talk and read on one board, and keep it to watch again.'
+              : 'A shared whiteboard for explaining ideas together.'}
           </p>
         </div>
-        {COLUMNS.map((c) => (
+        {COLUMNS.filter((c) => FEATURES.audiencePages || c.title !== 'Use cases').map((c) => (
           <div key={c.title}>
             <p className="font-medium text-sm">{c.title}</p>
             <ul className="mt-4 space-y-3 text-muted-foreground text-sm">
-              {c.links.map(([label, href]) => (
-                <li key={href}>
-                  {href.startsWith('/#') ? (
-                    <a href={href} className="transition-colors hover:text-foreground">
-                      {label}
-                    </a>
-                  ) : (
-                    <Link href={href} className="transition-colors hover:text-foreground">
-                      {label}
-                    </Link>
-                  )}
-                </li>
-              ))}
+              {c.links
+                .filter(
+                  ([, href]) =>
+                    (FEATURES.books || href !== '/dashboard/books') &&
+                    (FEATURES.audiencePages || href !== '/#compare'),
+                )
+                .map(([label, href]) => (
+                  <li key={href}>
+                    {href.startsWith('/#') ? (
+                      <a href={href} className="transition-colors hover:text-foreground">
+                        {label}
+                      </a>
+                    ) : (
+                      <Link
+                        href={href}
+                        prefetch={href === '/dashboard/page' ? false : null}
+                        className="transition-colors hover:text-foreground"
+                      >
+                        {label}
+                      </Link>
+                    )}
+                  </li>
+                ))}
             </ul>
           </div>
         ))}

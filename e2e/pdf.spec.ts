@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { FEATURES } from '../packages/shared/src/features';
 import { api, pdf, person } from './helpers';
+
+test.skip(!FEATURES.books, 'Books are disabled in this release');
 
 test('with no account: open a PDF from the home page, bookmark it, and find it again', async ({
   page,
@@ -8,6 +11,15 @@ test('with no account: open a PDF from the home page, bookmark it, and find it a
   await page.locator('input[type=file][accept*="pdf"]').setInputFiles(pdf('E2E device book'));
   await page.waitForURL('**/local/book?id=*');
   await expect(page.getByText('E2E device book').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Highlighter (H)' })).toBeVisible({
+    visible: FEATURES.privateNotes,
+  });
+  await expect(page.getByRole('tab', { name: 'Flashcards' })).toBeVisible({
+    visible: FEATURES.flashcards,
+  });
+  await expect(page.getByRole('button', { name: 'Read together' })).toBeVisible({
+    visible: FEATURES.readingRooms,
+  });
 
   await page.getByRole('button', { name: 'Bookmark', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remove bookmark' })).toBeVisible();

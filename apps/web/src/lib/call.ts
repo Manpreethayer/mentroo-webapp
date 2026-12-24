@@ -1,4 +1,5 @@
 import type { IceServer, Presence, SfuDescription } from '@mentroo/shared';
+import { FEATURES } from '@mentroo/shared/constants';
 import type { Awareness } from 'y-protocols/awareness';
 import { api } from './api';
 import { batched } from './batch';
@@ -62,10 +63,15 @@ const AUDIO: MediaTrackConstraints = {
 function mediaError(err: unknown) {
   if (err instanceof DOMException) {
     if (err.name === 'NotAllowedError')
-      return 'Allow camera and microphone access to join the call.';
-    if (err.name === 'NotFoundError') return 'No camera or microphone found.';
+      return FEATURES.videoCalls
+        ? 'Allow camera and microphone access to join the call.'
+        : 'Allow microphone access to join the call.';
+    if (err.name === 'NotFoundError')
+      return FEATURES.videoCalls ? 'No camera or microphone found.' : 'No microphone found.';
     if (err.name === 'NotReadableError')
-      return 'Your camera or microphone is in use by another app. Close it and try again.';
+      return FEATURES.videoCalls
+        ? 'Your camera or microphone is in use by another app. Close it and try again.'
+        : 'Your microphone is in use by another app. Close it and try again.';
   }
   return err instanceof Error ? err.message : 'Could not join the call.';
 }
@@ -116,7 +122,7 @@ export class BoardCall {
     status: 'idle',
     error: null,
     micOn: true,
-    camOn: true,
+    camOn: FEATURES.videoCalls,
     local: null,
     remotes: [],
     micId: null,
@@ -198,7 +204,8 @@ export class BoardCall {
     if (this.state.status === 'joining' || this.state.status === 'joined') return;
     this.set({ status: 'joining', error: null, notice: null });
     try {
-      if (!this.localStream) this.localStream = await this.openMedia(opts.video);
+      if (!this.localStream)
+        this.localStream = await this.openMedia(FEATURES.videoCalls && opts.video);
       for (const track of this.localStream.getTracks()) this.watchTrack(track);
       await this.connect();
       this.awareness.on('change', this.onAwareness);
@@ -423,7 +430,8 @@ export class BoardCall {
         requested: new Set<TrackName>(),
       };
       this.pulled.set(p.session, entry);
-      const show = p.tracks.includes('video') && videos < this.watching.limit;
+      const show =
+        FEATURES.videoCalls && p.tracks.includes('video') && videos < this.watching.limit;
       if (show) videos++;
       const want: TrackName[] = [];
       if (p.tracks.includes('audio')) want.push('audio');

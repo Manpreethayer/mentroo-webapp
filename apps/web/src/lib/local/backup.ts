@@ -1,4 +1,4 @@
-import { DOC } from '@mentroo/shared/constants';
+import { DOC, LIMITS, truncateText } from '@mentroo/shared/constants';
 import { IndexeddbPersistence, storeState } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { blobToDataUrl, dataUrlToBlob } from '../data-url';
@@ -12,9 +12,11 @@ import {
   type LocalBook,
   listBoards,
   listBooks,
+  listCollections,
   localDocName,
   saveBoard,
   saveBook,
+  saveCollection,
 } from './store';
 
 /**
@@ -30,6 +32,7 @@ interface Manifest {
   format: typeof FORMAT;
   version: number;
   exportedAt: string;
+  collections?: { id: string; title: string }[];
   boards: (Omit<LocalBoard, 'preview'> & { doc: string; excalidraw: string; preview?: string })[];
   books: (Omit<LocalBook, 'cover'> & { file: string; notebook: string; cover?: string })[];
 }
@@ -85,6 +88,7 @@ export async function exportDevice(onProgress?: (fraction: number) => void) {
     format: FORMAT,
     version: VERSION,
     exportedAt: new Date().toISOString(),
+    collections: (await listCollections()).map(({ id, title }) => ({ id, title })),
     boards: [],
     books: [],
   };
@@ -192,6 +196,21 @@ export async function importBackup(file: Blob): Promise<ImportResult> {
     return b ? new Uint8Array(await b.arrayBuffer()) : null;
   };
 
+  const folders = new Set((await listCollections()).map((c) => c.id));
+  for (const c of manifest.collections ?? []) {
+    if (
+      typeof c?.id !== 'string' ||
+      !/^[0-9a-f-]{36}$/i.test(c.id) ||
+      folders.has(c.id) ||
+      typeof c.title !== 'string'
+    )
+      continue;
+    await saveCollection({
+      id: c.id,
+      title: truncateText(c.title.trim(), LIMITS.boardTitle) || 'Untitled',
+    });
+    folders.add(c.id);
+  }
   for (const b of manifest.boards ?? []) {
     if (typeof b?.id !== 'string') continue;
     const state = await bytes(b.doc);
@@ -210,7 +229,14 @@ export async function importBackup(file: Blob): Promise<ImportResult> {
     const preview = (b.preview && (await zip.get(b.preview))) || here?.preview;
     await saveBoard({
       id: b.id,
-      title: here?.title ?? String(b.title ?? 'Untitled board'),
+      collectionId: here
+        ? here.collectionId
+        : b.collectionId && folders.has(b.collectionId)
+          ? b.collectionId
+          : null,
+      title:
+        here?.title ??
+        (truncateText(String(b.title ?? '').trim(), LIMITS.boardTitle) || 'Untitled board'),
       createdAt: Math.min(here?.createdAt ?? Infinity, Number(b.createdAt) || Date.now()),
       updatedAt: Math.max(here?.updatedAt ?? 0, Number(b.updatedAt) || 0),
       ...(preview && { preview }),
@@ -229,7 +255,7 @@ export async function importBackup(file: Blob): Promise<ImportResult> {
       await saveBook(
         {
           id: b.id,
-          name: String(b.name ?? 'Untitled'),
+          name: truncateText(String(b.name ?? '').trim(), LIMITS.documentName) || 'Untitled',
           pages: Number(b.pages) || 1,
           bytes: pdf.size,
           createdAt: Number(b.createdAt) || Date.now(),

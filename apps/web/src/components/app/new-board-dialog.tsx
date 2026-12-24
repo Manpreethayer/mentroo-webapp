@@ -1,8 +1,9 @@
 'use client';
 
+import { FEATURES, LIMITS } from '@mentroo/shared/constants';
 import { Cloud, HardDrive } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,11 +14,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { LimitedInput } from '@/components/ui/limited-input';
 import { Spinner } from '@/components/ui/spinner';
+import { useOnline } from '@/hooks/use-online';
 import { api } from '@/lib/api';
+import { accessHint, type Folder } from '@/lib/collections';
 import { cn } from '@/lib/utils';
-import { boardsChanged } from './sidebar';
+import { boardsChanged } from './board-events';
 
 /**
  * Name a board and go straight to it, the way "New chat" opens the chat. Signed in, it goes in
@@ -27,16 +30,23 @@ export function NewBoardDialog({
   open,
   onOpenChange,
   signedIn,
+  folder,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   signedIn: boolean;
+  folder?: Folder;
 }) {
   const router = useRouter();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [place, setPlace] = useState<'cloud' | 'device'>('cloud');
-  const onDevice = !signedIn || place === 'device';
+  const online = useOnline();
+  const onDevice = folder ? !!folder.device : !signedIn || !online || place === 'device';
+  useEffect(() => {
+    if (!open) setPlace('cloud');
+    else if (!online) setPlace('device');
+  }, [open, online]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -46,19 +56,27 @@ export function NewBoardDialog({
     try {
       if (onDevice) {
         const { createBoard } = await import('@/lib/local/store');
-        const board = await createBoard(title);
+        const board = await createBoard(title, folder?.id);
         onOpenChange(false);
         setName('');
         window.location.assign(`/local/board?id=${board.id}`);
         return;
       }
-      const board = await api.createBoard(title);
+      const board = await api.createBoard(title, folder);
       boardsChanged();
       onOpenChange(false);
       setName('');
       router.push(`/b/${board.id}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not create the board.');
+      toast.error(
+        !onDevice && err instanceof TypeError
+          ? folder
+            ? 'Reconnect to add a board to this collection.'
+            : 'Couldn’t connect. Choose “On this device” to work offline.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not create the board.',
+      );
     } finally {
       setBusy(false);
     }
@@ -66,28 +84,42 @@ export function NewBoardDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <form onSubmit={create} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>New board</DialogTitle>
-            <DialogDescription>
-              One board for each person, group or project. Come back to it any time.
-            </DialogDescription>
+            <DialogDescription>Give your board a name. You can change it later.</DialogDescription>
           </DialogHeader>
-          <Input
-            placeholder="Priya, or Design team"
+          <LimitedInput
+            limit={LIMITS.boardTitle}
+            placeholder="e.g. Design sketches"
+            className="h-12 rounded-xl px-3 text-base"
             aria-label="Board name"
             value={name}
-            maxLength={60}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             autoFocus
           />
-          {signedIn ? (
-            <fieldset className="grid grid-cols-2 gap-2">
+          {folder ? (
+            <p className="rounded-xl bg-secondary p-3 text-sm [overflow-wrap:anywhere]">
+              <strong>{folder.title}</strong>
+              <br />
+              {!onDevice && !online
+                ? 'Reconnect to add a board to this collection.'
+                : accessHint(folder)}
+            </p>
+          ) : signedIn && online ? (
+            <fieldset className="grid sm:grid-cols-2 gap-2">
               <legend className="sr-only">Keep it</legend>
               {(
                 [
-                  ['cloud', Cloud, 'In your account', 'Share it, call, record'],
+                  [
+                    'cloud',
+                    Cloud,
+                    'In your account',
+                    FEATURES.audioCalls && FEATURES.recordings
+                      ? 'Share it, call, record'
+                      : 'Invite others to draw',
+                  ],
                   ['device', HardDrive, 'On this device', 'Private, works offline'],
                 ] as const
               ).map(([value, Icon, label, hint]) => (
@@ -101,7 +133,13 @@ export function NewBoardDialog({
                     place === value ? 'border-brand bg-brand/10' : 'hover:bg-accent',
                   )}
                 >
-                  <Icon className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
+                  <Icon
+                    className={cn(
+                      'mt-0.5 size-4 shrink-0',
+                      value === 'cloud' ? 'fill-current text-cloud' : 'text-device',
+                    )}
+                    aria-hidden
+                  />
                   <span className="min-w-0">
                     <span className="block font-medium text-sm">{label}</span>
                     <span className="block text-muted-foreground text-xs">{hint}</span>
@@ -111,15 +149,38 @@ export function NewBoardDialog({
             </fieldset>
           ) : (
             <p className="flex items-center gap-2 text-muted-foreground text-xs">
-              <HardDrive className="size-3.5 shrink-0" aria-hidden /> Kept on this device, private
-              and offline. Sign in to share it.
+              <HardDrive className="size-4 shrink-0 text-device" aria-hidden />
+              {signedIn
+                ? 'You’re offline. This board will be saved on this device. You can move it to your account later.'
+                : 'Saved in this browser. Sign in to share it.'}
+            </p>
+          )}
+          {!signedIn && (
+            <p className="text-xs text-muted-foreground">
+              Ages 18+ ·{' '}
+              <a href="/terms" target="_blank" rel="noreferrer" className="underline">
+                Terms
+              </a>{' '}
+              ·{' '}
+              <a href="/privacy" target="_blank" rel="noreferrer" className="underline">
+                Privacy
+              </a>
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11"
+              onClick={() => onOpenChange(false)}
+            >
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim()}>
+            <Button
+              type="submit"
+              className="h-11 rounded-xl"
+              disabled={busy || !name.trim() || (!!folder && !onDevice && !online)}
+            >
               {busy && <Spinner />} Create board
             </Button>
           </DialogFooter>
