@@ -55,6 +55,9 @@ describe('Mentroo emails', () => {
     expect(html.split('{{ .Token }}')).toHaveLength(2);
     expect(html).not.toContain('ConfirmationURL');
     expect(html).toContain('Expires in 10 minutes');
+    expect(html).toContain('href="mailto:support@mentroo.com"');
+    expect(html).toContain('doesn’t accept replies');
+    expect(html).toContain('without including your code');
     const config = readFileSync(new URL('../config.toml', path), 'utf8');
     expect(config).toContain('otp_expiry = 600');
     expect(config).toContain('otp_length = 6');

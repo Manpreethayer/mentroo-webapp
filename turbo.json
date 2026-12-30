@@ -28,6 +28,7 @@
     "E2E_BASE_URL",
     "E2E_MAILPIT_URL",
     "E2E_PRODUCTION",
+    "INVITE_REPLY_TO",
     "LOAD_ALLOW_HOST",
     "PEOPLE",
     "RECORD",

@@ -88,6 +88,7 @@ export const invitationRoutes: FastifyPluginAsyncZod = async (app) => {
           try {
             await mail.sendMail({
               from: { name: 'Mentroo', address: from },
+              replyTo: { name: 'Mentroo Support', address: config.INVITE_REPLY_TO },
               to: email,
               ...invitationEmail({
                 ...item,

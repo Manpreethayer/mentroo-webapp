@@ -37,6 +37,16 @@ it('accepts SMTP transports for invitation delivery', async () => {
   ).toThrow();
 });
 
+it('keeps invitation replies separate from the sender and validates the address', async () => {
+  const { loadConfig } = await import('../src/config');
+  const sender = { INVITE_FROM: 'notifications@mentroo.com' };
+  expect(loadConfig(sender)).toMatchObject({ ...sender, INVITE_REPLY_TO: 'support@mentroo.com' });
+  expect(loadConfig({ ...sender, INVITE_REPLY_TO: 'help@example.org' }).INVITE_REPLY_TO).toBe(
+    'help@example.org',
+  );
+  expect(() => loadConfig({ ...sender, INVITE_REPLY_TO: 'invalid' })).toThrow();
+});
+
 it('rejects missing hosted storage and email settings before serving requests', async () => {
   vi.resetModules();
   vi.stubEnv('NEXT_PUBLIC_MENTROO_FEATURES', '');

@@ -100,7 +100,7 @@ export function verificationEmail() {
 <p style="margin:6px 0 0;font:14px/21px ${sans};color:#435132">Expires in 10 minutes</p>
 </td></tr></table>
 <p style="margin:24px 0 0;font:14px/22px ${sans};color:#484f54">Use this code once. Never share it with anyone, including Mentroo support.</p>`,
-    'If you didn’t request this code, you can ignore this email.',
+    'If you didn’t request this code, you can ignore this email.<br>This address doesn’t accept replies. For help, email <a style="color:#454b4f;text-decoration:underline" href="mailto:support@mentroo.com">support@mentroo.com</a> without including your code.',
   );
 }
 

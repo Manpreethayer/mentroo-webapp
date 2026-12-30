@@ -41,7 +41,7 @@ changes together. Existing sessions need to review the current terms. Do not see
 Follow the [security and privacy runbook](docs/security-and-privacy.md) before opening QA or
 promoting a reviewed policy revision to production. Migration 0017 preserves existing board links and their previous drawing setting.
 Existing participants are treated as link visitors. Keep Supabase email confirmation
-enabled. Set `WEB_URL`, `INVITE_SMTP_URL` and `INVITE_FROM` on the API for hosted delivery.
+enabled. Set `WEB_URL`, `INVITE_SMTP_URL`, `INVITE_FROM` and `INVITE_REPLY_TO` on the API for hosted delivery.
 Use an SMTP account with TLS and a verified sender. Development uses local Mailpit
 on port 55325. If delivery fails, the invitation remains valid and Share offers a
 sign-in link to pass along. This link contains no access token.
@@ -55,7 +55,10 @@ Copy `supabase/templates/otp.html` to `modules/supabase-project/templates/otp.ht
 in the infrastructure repository before applying Terraform. Restart local Supabase
 with its data volumes preserved to reload changed Auth templates.
 
-Hosted API invitations use the same verified SendGrid sender as Supabase. Terraform
+Production invitations and Supabase sign-in codes use the verified SendGrid sender
+`notifications@mentroo.com`. Keep that address send-only. Board and collection
+invitations set `Reply-To` to `support@mentroo.com`. Supabase SMTP has no separate
+Reply-To setting, so the code email includes a direct support link. Terraform
 stores the SMTP URL in Secrets Manager and passes it only to the API. Deploy a new
 API task after changing SMTP settings. Check the HTML and plain-text versions of a
 test invitation and confirm its button opens the intended item after sign-in.

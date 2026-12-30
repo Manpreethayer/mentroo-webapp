@@ -68,7 +68,11 @@ accounts and guests with no acceptance as well as new accounts.
 - [ ] **Exercise the response process.** Check all inboxes, escalation, log retrieval, removal,
       rights requests and restore with re-deletion. Record sign-off in the restricted release record.
       Keep the approval tied to the tested revision. Clear it if approval is withdrawn.
-- [ ] **Exercise a real invite.** Configure `INVITE_SMTP_URL`, `INVITE_FROM` and the deployed `WEB_URL`.
+- [ ] **Exercise a real invite.** Apply the Terraform task definition before deploying the API.
+      Verify `INVITE_SMTP_URL`, `INVITE_FROM`, `INVITE_REPLY_TO` and the deployed `WEB_URL`.
+      Check production codes and invitations come from `notifications@mentroo.com`.
+      The code email's support link and the invitation's Reply button should open a
+      draft to `support@mentroo.com`. Never send a code to support.
       Check an email invitation with a verified recipient, confirm a link reset keeps that
       person’s role and verify that a different account cannot open the restricted link.
       Confirm email codes arrive, guest entry works and any configured

@@ -11,6 +11,7 @@ const Env = z.object({
   API_PORT: z.coerce.number().int().default(4100),
   INVITE_SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
   INVITE_FROM: z.email().optional(),
+  INVITE_REPLY_TO: z.email().default('support@mentroo.com'),
   /** The web app's origin, for CORS and invite links. */
   WEB_URL: z.url().default('http://localhost:3100'),
   DATABASE_URL: z.string().default('postgresql://postgres:postgres@127.0.0.1:55322/postgres'),

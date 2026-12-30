@@ -32,8 +32,11 @@ export async function invitationFor(email: string, role: 'Viewer' | 'Editor') {
   const id = result.messages[0]?.ID;
   if (!id) throw new Error('No invitation in the local test inbox');
   const mail = await fetch(`${MAILPIT}/api/v1/message/${id}`).then(
-    (r) => r.json() as Promise<{ Text: string; HTML: string }>,
+    (r) => r.json() as Promise<{ Text: string; HTML: string; ReplyTo: { Address: string }[] }>,
   );
+  expect(mail.ReplyTo.map((entry) => entry.Address)).toEqual([
+    process.env.INVITE_REPLY_TO ?? 'support@mentroo.com',
+  ]);
   const url = new URL(mail.Text.trim().split(/\s+/).at(-1) ?? '');
   expect(mail.HTML).toContain(`href="${url.href}"`);
   expect(mail.HTML).toContain(`${role} access`);

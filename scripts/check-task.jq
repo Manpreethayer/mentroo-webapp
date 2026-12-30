@@ -11,6 +11,8 @@ def bound: type == "string" and length > 0;
   and (if $svc == "api" then
     ($settings.WEB_URL | bound) and $settings.WEB_URL == env.WEB_URL
     and ($settings.INVITE_FROM | bound) and ($settings.S3_BUCKET_FILES | bound)
+    and (env.TARGET != "prod" or
+      ($settings.INVITE_FROM == "notifications@mentroo.com" and $settings.INVITE_REPLY_TO == "support@mentroo.com"))
     and ($refs.INVITE_SECRET | bound) and ($refs.INVITE_SMTP_URL | bound)
   else
     $svc == "collab" and $settings.COLLAB_REDIS_SYNC == "true"
