@@ -131,7 +131,6 @@ export const api = {
       '/me/agreement',
       {
         version: AGREEMENT_VERSION,
-        adult: true,
         acceptTerms: true,
         readPrivacy: true,
       },

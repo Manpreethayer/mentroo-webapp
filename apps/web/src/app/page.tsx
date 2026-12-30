@@ -56,8 +56,8 @@ export default function Landing() {
               <HeroActions />
               <p className="mt-4 text-muted-foreground text-sm">
                 Draw without signing up. Sign in to share.{' '}
-                <a href="/terms" className="underline underline-offset-2">
-                  Ages 18+
+                <a href="/privacy#younger-learners" className="underline underline-offset-2">
+                  For families
                 </a>
                 .
               </p>
@@ -81,7 +81,7 @@ export default function Landing() {
               {
                 Icon: Users,
                 tone: 'bg-[#dfd3ff] rotate-6',
-                title: 'Invite anyone',
+                title: 'Invite collaborators',
                 text: 'Invite people by email or share a guest link to a board or collection. Choose who can view or edit.',
               },
               {

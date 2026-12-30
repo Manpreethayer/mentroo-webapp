@@ -14,11 +14,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.8,
     })),
     { url: `${BASE}/privacy`, changeFrequency: 'yearly', priority: 0.3 },
-    ...['acceptable-use', 'security', 'report-abuse', 'subprocessors'].map((slug) => ({
-      url: `${BASE}/${slug}`,
-      changeFrequency: 'monthly' as const,
-      priority: 0.2,
-    })),
+    ...['acceptable-use', 'security', 'report-abuse', 'subprocessors', 'delete-account'].map(
+      (slug) => ({
+        url: `${BASE}/${slug}`,
+        changeFrequency: 'monthly' as const,
+        priority: 0.2,
+      }),
+    ),
     { url: `${BASE}/terms`, changeFrequency: 'yearly', priority: 0.3 },
   ];
 }

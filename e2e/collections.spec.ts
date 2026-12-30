@@ -112,7 +112,7 @@ test('@phone device collections keep boards grouped through sign-in and allow a 
   const guest = await browser.newPage();
   try {
     await guest.goto(invite);
-    await guest.getByRole('checkbox', { name: /18 or older/ }).check();
+    await guest.getByRole('checkbox', { name: /I agree to the Terms/ }).check();
     await guest.getByRole('button', { name: 'Open collection' }).click();
     // The guest already verified when opening the collection. A second
     // widget failing to load must not block submitting a display name.

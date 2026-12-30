@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { LegalPage } from '@/components/landing/legal-page';
-import { LEGAL } from '@/lib/legal';
+import { contactEmail, LEGAL } from '@/lib/legal';
 export const metadata: Metadata = {
   title: 'Security',
   description: 'How to protect your account and report a security concern.',
@@ -34,11 +34,11 @@ export default function Page() {
       <section>
         <h2>Report a security issue</h2>
         <p>
-          Contact <a href={`mailto:${LEGAL.security}`}>{LEGAL.security}</a> with the time, affected
-          feature and a brief description. Do not include credentials, sign-in codes, private links,
-          personal data or real user files. Ask us for a secure transfer method if needed. Please do
-          not access other people’s data, disrupt service or publish sensitive information. We will
-          assess the report and follow up as appropriate.
+          Contact <a href={contactEmail('Security report')}>{LEGAL.support}</a> with the time,
+          affected feature and a brief description. Do not include credentials, sign-in codes,
+          private links, personal data or real user files. Ask us for a secure transfer method if
+          needed. Please do not access other people’s data, disrupt service or publish sensitive
+          information. We will assess the report and follow up as appropriate.
         </p>
       </section>
     </LegalPage>

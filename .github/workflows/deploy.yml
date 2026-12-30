@@ -1,11 +1,7 @@
 name: Deploy
 
-# Every merge to main: verify → build images once (GHCR) → dev (auto) → qa (auto, after dev is
-# healthy). Production is released from QA by running the "Release to production" workflow.
-# All three environments run the same AWS architecture and the same deploy job.
-#
-# Repository variable DEPLOY_ENVIRONMENTS (JSON list) says which environments exist yet:
-# '["dev"]' once mentroo-infra has applied dev, then '["dev","qa"]'. Unset = build images only.
+# main always runs CI and publishes images. ["prod"] leaves deployment to release.yml.
+# ["dev"] and ["dev","qa"] enable automatic staged deployments. Unset builds only.
 
 on:
   push:
@@ -23,6 +19,7 @@ permissions:
 
 jobs:
   ci:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
   images:
@@ -38,6 +35,8 @@ jobs:
         app: [api, collab]
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/mentroo-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
@@ -74,7 +73,6 @@ jobs:
     with:
       environment: dev
       sha: ${{ github.sha }}
-    secrets: inherit
 
   qa:
     needs: dev
@@ -83,4 +81,3 @@ jobs:
     with:
       environment: qa
       sha: ${{ github.sha }}
-    secrets: inherit

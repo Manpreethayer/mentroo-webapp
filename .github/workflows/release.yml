@@ -1,14 +1,13 @@
 name: Release to production
 
-# Promotes a commit that is already running in QA, using the same deploy job as dev and qa.
-# Running this workflow by hand is the production approval (only people with write access can).
-# On GitHub Enterprise, Terraform can also put required reviewers on the `prod` environment.
+# Only the explicit ["prod"] configuration can release without a live QA deployment.
+# Both paths require a successful main build and the protected prod SHA approval.
 
 on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Full commit SHA to release (must already be deployed to QA)
+        description: Full SHA of a successful Deploy build on main
         required: true
         type: string
 
@@ -22,7 +21,30 @@ permissions:
   packages: read
 
 jobs:
+  verify-build:
+    name: Verify the release mode and successful main build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          SHA: ${{ inputs.sha }}
+          DEPLOY_ENVIRONMENTS: ${{ vars.DEPLOY_ENVIRONMENTS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/check-release.mjs >> "$GITHUB_OUTPUT"
+
   verify-qa:
+    needs: verify-build
+    if: needs.verify-build.outputs.mode == 'staged'
     name: Confirm the requested revision is live in QA
     runs-on: ubuntu-latest
     environment: qa
@@ -49,9 +71,12 @@ jobs:
             || { echo "::error::QA web does not serve $SHA"; exit 1; }
 
   prod:
-    needs: verify-qa
+    needs: [verify-build, verify-qa]
+    if: >-
+      !cancelled() && needs.verify-build.result == 'success' &&
+      ((needs.verify-build.outputs.mode == 'direct' && needs.verify-qa.result == 'skipped') ||
+       (needs.verify-build.outputs.mode == 'staged' && needs.verify-qa.result == 'success'))
     uses: ./.github/workflows/deploy-env.yml
     with:
       environment: prod
       sha: ${{ inputs.sha }}
-    secrets: inherit

@@ -18,17 +18,13 @@ if (process.env.MENTROO_DEPLOY_ENV || process.env.NEXT_PUBLIC_APP_ENV) {
     if (/^[123]x0+[A-Z]{2}$/.test(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? ''))
       throw new Error('Production requires a live Turnstile key.');
     if (
-      legal.draft ||
-      !legal.operator.trim() ||
-      !legal.businessAddress.trim() ||
-      !legal.grievanceOfficer.trim() ||
+      legal.draft !== false ||
+      !legal.country.trim() ||
       !Number.isFinite(Date.parse(legal.effective)) ||
-      [legal.grievanceEmail, legal.support, legal.privacy, legal.abuse, legal.security].some(
-        (email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
-      )
+      legal.support !== 'support@mentroo.com'
     ) {
       throw new Error(
-        'Production requires approved policies, an effective date, an operator and working contact details.',
+        'Production requires approved policies, an effective date, a country and the public Mentroo support inbox.',
       );
     }
   }

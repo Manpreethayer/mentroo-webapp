@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -31,7 +33,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Start the local stack
-        run: pnpm stack:up
+        run: |
+          pnpm stack:up > "$RUNNER_TEMP/stack.log" 2>&1 || { echo "::error::Local stack failed to start"; exit 1; }
 
       - name: Local settings (the throwaway stack's own keys, not secrets)
         run: |
@@ -51,7 +54,7 @@ jobs:
           nohup pnpm dev > dev.log 2>&1 &
           for url in http://localhost:4100/healthz http://localhost:4101/healthz http://localhost:3100/login; do
             for _ in $(seq 1 120); do curl -fsS -o /dev/null "$url" && break; sleep 2; done
-            curl -fsS -o /dev/null "$url" || { echo "::error::$url did not start"; tail -100 dev.log; exit 1; }
+            curl -fsS -o /dev/null "$url" || { echo "::error::$url did not start"; exit 1; }
           done
 
       - run: pnpm exec playwright install --with-deps chromium webkit
@@ -74,7 +77,8 @@ jobs:
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null "$E2E_BASE_URL/dashboard"
           pnpm exec playwright test e2e/auth.spec.ts e2e/legal.spec.ts e2e/offline.spec.ts e2e/production-board.spec.ts e2e/menu-layout.spec.ts
 
-      - if: failure()
+      # Local auth tokens can be present in traces and development logs.
+      - if: failure() && github.event.repository.private
         uses: actions/upload-artifact@v4
         with:
           name: e2e-results

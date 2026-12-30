@@ -1,6 +1,10 @@
 # Security and privacy release runbook
 
-## Private QA
+## Restricted release checks
+
+For the first production-only launch, run the local checks first. Use the restricted production
+deployment for hosted verification with synthetic accounts. Keep destructive drills isolated.
+When a separate QA environment exists, run these checks there before promotion.
 
 Use the [deployment checklist](v1-launch-review.md) with synthetic accounts, boards and reports.
 Restrict web, API, collaboration and storage access to the QA team at the hosting or network
@@ -8,15 +12,15 @@ layer. Verify from outside that the restrictions work, including direct URLs and
 A draft banner and crawler directives do not restrict access. Do not open registration to the
 public while these checks are pending.
 
-1. Back up the QA database and verify recovery. Apply migrations through
+1. Back up the target database and verify recovery. Apply migrations through
    [0019](../packages/db/migrations/0019_agreements.sql) before starting the matching services.
    It adds an RLS-enabled acceptance table. Never backfill acceptance on behalf of existing users.
    Keep the release coordinated. An older client may need to reload to review terms. Preserve
    offline edits before reload. An older backend would omit enforcement.
-2. Check all six public information pages and the report link on a published page on phone,
+2. Check all seven public information pages and the report link on a published page on phone,
    desktop and Safari. Only a validated public handle should enter the report subject.
    Report links open the visitor’s email app. There is no automatic submission or case queue.
-3. Test email codes and guest invitations with a live QA Turnstile pair. Verify blocked
+3. Test email codes and guest invitations with the target environment’s live Turnstile pair. Verify blocked
    verification stops sign-in. Test agreement accepted, missing, outdated and declined.
    Check that the API denies access, collaboration denies new connections and declining still
    permits a deletion request. Verify account deletion invalidates access on a second device.
@@ -30,29 +34,58 @@ public while these checks are pending.
 
 ## Before public access
 
-- The draft assumes an India-based operator and an adults-only service. Have counsel confirm
+- The V1 terms allow parent-supervised drawing on signed-out device boards. Adults manage
+  accounts, guest sessions, sharing and publishing. Have Indian counsel confirm
   operator, governing terms, user locations, lawful purposes, applicable laws and commencement
   dates, intermediary classification, age safeguards and any additional disclosures or languages.
-  Review the [DPDP Act](https://www.indiacode.nic.in/bitstream/123456789/22037/1/a2023-22.pdf)
-  and [commencement notification](https://egazette.gov.in/WriteReadData/2025/267647.pdf).
-  An age checkbox is self-declaration. Device-only use has a notice. Neither verifies age.
-  Acceptance of terms is separate from any purpose-specific permission that may be necessary.
+  Review the [DPDP Act](https://www.meity.gov.in/static/uploads/2024/02/Digital-Personal-Data-Protection-Act-2023.pdf)
+  and [commencement notification](https://www.meity.gov.in/static/uploads/2025/11/c56ceae6c383460ca69577428d36828b.pdf#page=2).
+  Terms acceptance records a version and time. It verifies neither age nor parental consent.
+  Supervision is a policy requirement. Device boards still have normal navigation and sharing controls.
+  Review network requests on the signed-out path, including CDN logs, error reporting and
+  third-party requests, before offering it to families.
 - Confirm contracts, regions, transfers, retention, backup expiry, access controls and deletion
   with each provider listed at [/subprocessors](../apps/web/src/app/subprocessors/page.tsx).
   Check actual AWS and Supabase regions and CDN and support processing before approving Mumbai
   wording. Document the log and backup schedules, case retention and inactive guest cleanup.
-  Assign a person and a deputy to each queue. Test receipt, reply and escalation from outside.
-- Complete [legal-config.json](../apps/web/src/lib/legal-config.json) with the actual operator,
-  business address, grievance officer, working addresses and effective date. Review Terms,
-  Privacy, Acceptable Use, Security, Subprocessors and Report Abuse together. Archive each
-  approved revision with its date. Update the displayed date, set draft to false and bump
+  Route support, privacy, security, reports and grievances through `support@mentroo.com`.
+  Monitor the whole inbox, including messages without a subject. Test receipt, replies,
+  urgent alerts and escalation from an external address.
+- [legal-config.json](../apps/web/src/lib/legal-config.json) contains only public brand
+  information, dates and the support inbox. Keep personal details out of this file, tests
+  and commit metadata. Before release approval, confirm with Indian counsel which operator
+  and grievance officer disclosures apply. The current pages do not name a person. If a
+  named officer is required, arrange and publish that disclosure before opening registration.
+  See [Rule 3(2)](https://www.meity.gov.in/static/uploads/2026/03/0b576f2071694b52e4cd6bb1b6dfab1e.pdf#page=11).
+  Confirm whether
+  any address must be disclosed at collection or publicly, including under
+  [Rule 5(3) of the 2011 IT rules](https://upload.indiacode.nic.in/showfile?actid=AC_CEN_45_76_00001_200021_1517807324077&filename=GSR313E_10511%281%29_0.pdf&type=rule#page=3).
+  Record the decision privately. Revisit before facilitating bookings or payments.
+  Review Terms,
+  Privacy, Acceptable Use, Security, Subprocessors, Report Abuse and
+  [Account and data deletion](../apps/web/src/app/delete-account/page.tsx) together. Archive each
+  approved revision with its date. For material changes, update the displayed date and bump
   [AGREEMENT_VERSION](../packages/shared/src/constants.ts) for the approved terms so that QA
-  assent cannot carry over. Repeat for material changes and notify users.
-- Promote that exact build through dev and QA again. Protect the GitHub prod environment with
-  required reviewers. After hosted QA and legal approval, a release owner sets the prod
-  environment variable `LAUNCH_APPROVED_SHA` to the full tested 40-character application commit.
+  assent cannot carry over. Notify users. A non-draft build still needs release sign-off.
+- Protect the GitHub prod environment and restrict deployments to main. Add an independent
+  reviewer where available. After policy approval, local verification, a successful main build
+  and hosted QA when enabled, the release owner sets `LAUNCH_APPROVED_SHA` on prod to the full
+  tested 40-character application commit. Keep public access restricted until hosted checks pass.
   Run the manual release workflow. Clear approval on withdrawal. The matching SHA check records
   an operator decision. It cannot verify a legal opinion, an inbox, or an infrastructure apply.
+
+## Before enabling independent learner accounts or guest access
+
+- Review [section 9 of the DPDP Act](https://www.meity.gov.in/static/uploads/2024/02/Digital-Personal-Data-Protection-Act-2023.pdf#page=8)
+  and [Rules 10 and 12 and the Fourth Schedule](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf).
+  Check commencement dates and markets. Do not assume the education exceptions apply.
+- Route families before collecting learner details, including guest names and email invites.
+  Verify the parent or guardian, explain each purpose, record verifiable consent and support
+  withdrawal and deletion. Minimise stored evidence and avoid retaining identity documents.
+- Default to private boards. Enforce permissions in the API and collaboration service. Test
+  direct invite URLs, QR codes, inherited collection access, uploads, public profiles and
+  existing sessions after consent withdrawal. Disable behavioural tracking and targeted ads.
+  Check analytics, support and error logs. Exercise reporting and urgent safety escalation.
 
 ## Handling reports and rights requests
 

@@ -83,7 +83,6 @@ async function account(email: string) {
   );
   await call(session.access_token, 'POST', '/me/agreement', {
     version: AGREEMENT_VERSION,
-    adult: true,
     acceptTerms: true,
     readPrivacy: true,
   });

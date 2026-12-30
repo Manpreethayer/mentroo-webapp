@@ -1,7 +1,7 @@
 import { PageHandle } from '@mentroo/shared';
 import type { Metadata } from 'next';
 import { LegalPage } from '@/components/landing/legal-page';
-import { LEGAL } from '@/lib/legal';
+import { contactEmail, LEGAL } from '@/lib/legal';
 export const metadata: Metadata = {
   title: 'Report abuse',
   description: 'Report a page, link, copyright concern or appeal without signing in.',
@@ -16,7 +16,7 @@ export default async function Page({
   const parsed = PageHandle.safeParse((await searchParams).profile);
   const handle = parsed.success ? parsed.data : null;
   const subject = handle ? `Report public page @${handle}` : 'Report a concern';
-  const mailto = `mailto:${LEGAL.abuse}?subject=${encodeURIComponent(subject)}`;
+  const mailto = contactEmail(subject);
   return (
     <LegalPage
       title="Report abuse"
@@ -30,14 +30,15 @@ export default async function Page({
           </p>
         )}
         <p>
-          Describe the issue, where it happened, the approximate time and how to reach you. Include
+          Describe the issue, where it happened, the approximate time and how to reach you. For a
+          suspected mentoring scam or false qualification, tell us which claim concerns you. Include
           a public page address or board ID. Remove invitation tokens and private query details. Do
           not attach intimate material, illegal content, identity documents, passwords or sign-in
           codes.
         </p>
         <p>
           <a href={mailto} className="inline-flex min-h-11 items-center break-all">
-            Email {LEGAL.abuse}
+            Email {LEGAL.support}
           </a>
         </p>
         <p>The link opens your email app. Nothing is sent until you send the message.</p>
@@ -58,7 +59,7 @@ export default async function Page({
           We review reports, prioritise urgent harm, and may request more context, restrict access
           or remove material. We handle complaints within applicable legal deadlines. To appeal,
           reply with the decision reference and explain why you believe the decision was incorrect.
-          You may also contact the grievance officer below or seek any available statutory remedy.
+          You may also send a grievance using the link below or seek any available statutory remedy.
         </p>
       </section>
     </LegalPage>

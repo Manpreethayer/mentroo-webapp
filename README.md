@@ -338,22 +338,26 @@ CLOUDFLARE_TURN_KEY_ID=…
 CLOUDFLARE_TURN_API_TOKEN=…
 ```
 
-## Deploying (same shape as Grinzu)
+## Deploying Mentroo
 
-Hosted environments (dev, qa, prod) are created by Terraform in the separate **`mentroo-infra`**
-repository; its `docs/setup.md` is the step-by-step runbook, from accounts and keys to the first
-deploy. This repository's workflows then deploy onto them:
+The `mentroo-infra` repository provisions hosted resources. Follow its `docs/setup.md`
+and the [V1 release checklist](docs/v1-launch-review.md). For production only, set
+`DEPLOY_ENVIRONMENTS` here and `TF_ENVIRONMENTS` in infra to `["prod"]` as repository variables.
+Leaving both unset runs checks and builds images without deploying.
 
-| Workflow         | When                    | What                                                                                                                                                     |
-| ---------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`         | Every pull request      | Lint, typecheck, tests (real Postgres and Redis), build, migrations up to date, Docker builds                                                            |
-| `deploy.yml`     | Every merge to `main`   | CI, then the `api` and `collab` images built once (GHCR), then dev, then qa                                                                              |
-| `deploy-env.yml` | Called by the two above | Copies the images into the environment's ECR, runs migrations, rolls out ECS, deploys the web app to Vercel, checks every service reports the new commit |
-| `release.yml`    | By hand                 | Releases a commit already running in QA to production                                                                                                    |
+| Workflow         | Trigger                     | Responsibility                                                                             |
+| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
+| `ci.yml`         | Pull request or Deploy      | Lint, audit, type checks, tests, builds and schema verification                            |
+| `deploy.yml`     | Push or manual run on main  | Run CI and publish API and collaboration images. Deploy dev and QA only when enabled.      |
+| `release.yml`    | Manual on main              | Verify the latest Deploy result for the requested full SHA, then request production access |
+| `deploy-env.yml` | Called by Deploy or Release | Check approval, promote images, build web, migrate, verify access and roll out ECS and web |
 
-The repository variable `DEPLOY_ENVIRONMENTS` (`["dev"]`, then `["dev","qa"]`) says which
-environments exist; unset, merges only build images. Everything else the deploy needs (AWS role,
-ECR, ECS, Vercel ids, the migration URL) Terraform writes onto each GitHub Environment.
+Terraform populates deployment credentials in each GitHub Environment. The release owner sets
+`LAUNCH_APPROVED_SHA` on `prod` after approval. A previous successful main build can be
+reapproved for rollback after checking database compatibility and image availability.
+To restore staging later, set `TF_ENVIRONMENTS` to `["dev","qa","prod"]`, provision the
+environments and set `DEPLOY_ENVIRONMENTS` to `["dev","qa"]`. This restores automatic
+dev and QA deployments and the live QA version check before production.
 
 What runs where:
 
@@ -375,5 +379,6 @@ What runs where:
 
 - Calls are tested locally only (two browser tabs with generated audio and video, through the real
   Cloudflare SFU and TURN): not yet with real cameras, phones or networks behind strict NATs.
-- Error monitoring; the privacy policy and terms are drafts awaiting review.
+- Verify production monitoring and complete the [public launch checks](docs/v1-launch-review.md),
+  including legal review of the free service’s address disclosures.
 - The free plan's board limit (`LIMITS.freeBoards`) isn't enforced.

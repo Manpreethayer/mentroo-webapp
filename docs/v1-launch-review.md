@@ -10,20 +10,38 @@ My Page with link previews, featured work and private Insights. Accept only laun
 Keep `NEXT_PUBLIC_MENTROO_FEATURES` empty on web, API and collab. Calls, recordings, reading,
 study tools and the extra audience pages stay disabled. See [release settings](../README.md#v1-release).
 
-## Deploy to QA
+## Production-only launch
+
+1. Restrict public access during initial verification. Use synthetic data and the
+   [security runbook](security-and-privacy.md). Check backups, the sender, live Turnstile,
+   Sentry, storage origins and domains. Confirm the policy approvals and agreement version
+   before building the production revision.
+2. In `mentroo-infra`, set `TF_ENVIRONMENTS` to `["prod"]`. Review the private plan for
+   `mentroo-prod` and manually apply from main. Only the `infra-prod` GitHub Environment
+   needs a Terraform token. See the infra repository's `docs/setup.md`.
+3. Set `DEPLOY_ENVIRONMENTS` to `["prod"]` in `mentroo-webapp`. Check the successful **Deploy**
+   run on main and exercise **End-to-end** on the selected commit. Record both remote SHAs.
+4. Approve that full app SHA in the `prod` environment variable `LAUNCH_APPROVED_SHA`.
+   Run **Release to production** manually on main with the same SHA. This mode skips only
+   the live QA comparison. It still verifies build success, approval, policies, task settings,
+   migrations, Data API access, both ECS revisions and the web release header.
+5. Complete the hosted checks below before opening access. Use disposable local or isolated
+   resources for load tests, outage simulations and restore drills. Never run destructive
+   exercises against live user data. On failure keep access restricted, inspect the active
+   service revisions and restore a compatible approved release if available.
+
+## Optional staged rollout after dev and QA are provisioned
 
 Use restricted access and synthetic data. Follow the [privacy and incident runbook](security-and-privacy.md).
-The policy configuration is a draft. Production needs a new approved agreement version and another
-QA pass. Test existing accounts and guests with no acceptance as well as new accounts.
+Use the same policy version across the web, API and collaboration services. Test existing
+accounts and guests with no acceptance as well as new accounts.
 
-1. Record the full application and infrastructure commit SHAs after review. Include untracked files,
-   migrations 0014–0019 and their metadata. Neither local repository had a Git remote at freeze.
-   Use archive checksums to verify the snapshots and full commit SHAs for CI.
+1. Record both full remote commit SHAs and check that migrations and their metadata are included.
 2. Review the matching `mentroo-infra` plan for dev and QA. Check the database target and backup,
    the verified sender and SendGrid key, both Turnstile settings, storage origins, domain names and
    Sentry. Confirm the invitation sender and SMTP secret reference reach the new API task definition.
    Keep the existing `INVITE_SECRET`. Apply the reviewed infrastructure first. Set the infra repo's
-   `TF_ENVIRONMENTS` to `["dev","qa"]` when those environments are configured.
+   `TF_ENVIRONMENTS` to `["dev","qa","prod"]` for the full staged path.
 3. Set `DEPLOY_ENVIRONMENTS` to `["dev","qa"]` in the application repo. Run [CI](../.github/workflows/ci.yml)
    and [End-to-end](../.github/workflows/e2e.yml) on the candidate. The latter runs on demand or nightly.
    The [Deploy workflow](../.github/workflows/deploy.yml) runs on main and promotes dev before QA.
@@ -43,12 +61,13 @@ QA pass. Test existing accounts and guests with no acceptance as well as new acc
 
 - [ ] **Approve the public copy.** Review [privacy](../apps/web/src/app/privacy/page.tsx) and
       [terms](../apps/web/src/app/terms/page.tsx). Confirm the contact inbox works. Update
-      [the operator, contacts, effective date and draft flag](../apps/web/src/lib/legal-config.json)
-      once approved. Bump `AGREEMENT_VERSION` and verify the reviewed build in QA.
+      [the contact, effective date and draft flag](../apps/web/src/lib/legal-config.json)
+      if needed. Resolve the operator, named grievance officer and address disclosure questions
+      in the [security runbook](security-and-privacy.md) before approving public access.
+      Bump `AGREEMENT_VERSION` for any material revision and verify the reviewed build.
 - [ ] **Exercise the response process.** Check all inboxes, escalation, log retrieval, removal,
       rights requests and restore with re-deletion. Record sign-off in the restricted release record.
-      Set `LAUNCH_APPROVED_SHA` in the GitHub prod environment to the tested full application SHA
-      only after all gates pass.
+      Keep the approval tied to the tested revision. Clear it if approval is withdrawn.
 - [ ] **Exercise a real invite.** Configure `INVITE_SMTP_URL`, `INVITE_FROM` and the deployed `WEB_URL`.
       Check an email invitation with a verified recipient, confirm a link reset keeps that
       person’s role and verify that a different account cannot open the restricted link.
@@ -77,9 +96,9 @@ QA pass. Test existing accounts and guests with no acceptance as well as new acc
       device and verify the thumbnail after clearing the board. Confirm bucket CORS. On iPhone
       Safari and Android Chrome, test touch drawing, pinch zoom, an offline reload after initial
       caching, reconnection and recovery of offline edits. Local phone tests use Chromium emulation.
-- [ ] **Verify operations.** Trigger a QA error and confirm Sentry receives it and alerts the
+- [ ] **Verify operations.** Trigger a controlled test error and confirm Sentry receives it and alerts the
       team. Check database backups and object recovery with the [restore drill](backup-and-recovery.md).
-      Run the [hosted load test](load-testing.md) against QA at the expected launch concurrency.
+      Run the [hosted load test](load-testing.md) on isolated test infrastructure at the expected launch concurrency.
       Check delivery times, disconnects, database connections and storage growth. Include signed-in
       dashboard and board traffic. Each authenticated API request now checks the account by ID in
       `auth.users`. Confirm the hosted database role can read this table and monitor pool wait time.

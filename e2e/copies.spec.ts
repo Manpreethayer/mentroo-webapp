@@ -117,7 +117,7 @@ test('@phone collection viewers can clone when enabled and the copy is private',
   const guest = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true });
   try {
     await guest.goto(invite);
-    await guest.getByRole('checkbox', { name: /18 or older/ }).check();
+    await guest.getByRole('checkbox', { name: /I agree to the Terms/ }).check();
     await guest.getByRole('button', { name: 'Open collection' }).tap();
     await guest.getByRole('button', { name: 'Clone collection' }).tap();
     const login = guest.getByRole('link', { name: 'Sign in to clone' });

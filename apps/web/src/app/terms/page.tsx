@@ -14,16 +14,34 @@ export default function Page() {
       intro="These terms apply when you use Mentroo to draw, collaborate or publish a page. Please read them together with our Acceptable Use Policy."
     >
       <section>
-        <h2>Who can use Mentroo</h2>
+        <h2>What Mentroo provides</h2>
         <p>
-          You must be at least 18 and able to enter into this agreement. This includes using device
-          boards and joining as a guest. If you represent an organisation, you must have permission
-          to bind it. Do not create an account on behalf of a child or give someone else access to
-          your sign-in codes.
+          Mentroo provides the tools to create boards, organise collections and publish personal
+          pages. People who use these tools choose what to teach, share or offer. They are
+          responsible for their own advice, materials and claims.
         </p>
         <p>
-          You can draw locally without an account. Signing in or joining as a guest requires
-          accepting these terms and the <a href="/acceptable-use">Acceptable Use Policy</a>. Our{' '}
+          Profile owners supply their own job titles, qualifications, experience and affiliations.
+          Mentroo does not verify these credentials or endorse a mentor by hosting a page. Check
+          important claims with the relevant organisation before relying on them.
+        </p>
+      </section>
+      <section>
+        <h2>Who can use Mentroo</h2>
+        <p>
+          Younger learners can draw on device boards under the supervision of a parent or legal
+          guardian who agrees to these terms. Stay signed out and keep their work in the browser. Do
+          not upload, share or publish a child’s personal information.
+        </p>
+        <p>
+          An adult who can enter into this agreement must manage sign-in, guest sessions, sharing
+          and publishing. Children cannot operate their own accounts or join shared sessions
+          independently. If you represent an organisation, you must have permission to bind it. Keep
+          sign-in codes private.
+        </p>
+        <p>
+          Signing in or joining as a guest requires accepting these terms and the{' '}
+          <a href="/acceptable-use">Acceptable Use Policy</a>. Our{' '}
           <a href="/privacy">Privacy Notice</a> explains how we handle your data. If you disagree,
           stop using the service. You can still contact us or ask for your data to be deleted.
         </p>
@@ -73,12 +91,20 @@ export default function Page() {
         </p>
       </section>
       <section>
-        <h2>Links and acceptable use</h2>
+        <h2>External links and services</h2>
         <p>
-          Follow our <a href="/acceptable-use">usage rules</a>. We may retrieve public links to
-          prepare previews. A preview is not an endorsement. Third-party services control their own
-          content, charges and privacy practices. You can{' '}
-          <a href="/report-abuse">report harmful content or copyright concerns</a>.
+          If you share a link, describe its destination accurately. We may retrieve public links to
+          prepare previews. A preview does not mean we have checked or endorsed the service.
+        </p>
+        <p>
+          If you follow a link to arrange mentoring elsewhere, you deal directly with the provider.
+          The provider handles delivery, charges, cancellations and refunds. Check their terms and
+          privacy practices before paying or sharing personal information.
+        </p>
+        <p>
+          Follow our <a href="/acceptable-use">usage rules</a>. You can{' '}
+          <a href="/report-abuse">report a misleading profile, unsafe link or copyright concern</a>{' '}
+          even if you do not have a Mentroo account.
         </p>
       </section>
       <section>
@@ -97,8 +123,8 @@ export default function Page() {
           violations, including repeat copyright infringement, or to protect others or comply with
           law. We will explain the decision when permitted and safe. You can{' '}
           <a href="/report-abuse">ask for review</a>. You can stop using Mentroo or delete your
-          account in account settings. Our privacy notice explains what happens to copies and
-          backups.
+          account in Account settings. See <a href="/delete-account">Account and data deletion</a>{' '}
+          for instructions and details about copies and backups.
         </p>
       </section>
       <section>

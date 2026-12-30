@@ -38,7 +38,6 @@ export const meRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         body: z.strictObject({
           version: z.literal(AGREEMENT_VERSION),
-          adult: z.literal(true),
           acceptTerms: z.literal(true),
           readPrivacy: z.literal(true),
         }),

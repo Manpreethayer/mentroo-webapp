@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { boardReady, signIn } from './helpers';
 
 async function reviewPages(page: Page) {
   for (const path of [
@@ -10,10 +10,41 @@ async function reviewPages(page: Page) {
     'security',
     'subprocessors',
     'report-abuse',
+    'delete-account',
   ]) {
     const response = await page.goto(`/${path}`);
     expect(response?.status()).toBe(200);
     await expect(page.locator('main h1')).toBeVisible();
+    await expect(page.locator('footer a[href="/delete-account"]')).toHaveText(
+      'Account and data deletion',
+    );
+    if (path === 'terms' || path === 'privacy')
+      await expect(page.locator('main a[href="/delete-account"]')).toBeVisible();
+    if (path === 'delete-account') {
+      await expect(page.locator('main a[href="/dashboard"]')).toBeVisible();
+      await expect(page.locator('main a[href="/privacy#retention"]')).toBeVisible();
+      await expect(page.locator('main a[href*="subject=Account"]')).toHaveAttribute(
+        'href',
+        'mailto:support@mentroo.com?subject=Account%20or%20data%20deletion',
+      );
+    }
+    const main = page.locator('main');
+    await expect(main).toContainText('Effective 30 December 2026');
+    await expect(main).not.toContainText('Draft for private testing');
+    const contact = main
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: 'Contact and support' }) });
+    await expect(contact.locator('p').first()).toHaveText(
+      'Mentroo is an independent learning and collaboration platform based in India.',
+    );
+    await expect(contact.getByRole('link', { name: 'support@mentroo.com' })).toBeVisible();
+    const contacts = page.locator('main a[href^="mailto:"]');
+    await expect(contacts.filter({ hasText: 'Send a grievance' })).toHaveAttribute(
+      'href',
+      'mailto:support@mentroo.com?subject=Grievance',
+    );
+    for (const link of await contacts.all())
+      await expect(link).toHaveAttribute('href', /^mailto:support@mentroo\.com\?subject=.+$/);
     const canonical = await page.locator('link[rel=canonical]').getAttribute('href');
     expect(new URL(canonical ?? '').pathname).toBe(`/${path}`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -33,13 +64,40 @@ test('@webkit policy pages and reporting work without an account', async ({ page
   await reviewPages(page);
 });
 
+async function startFamilyBoard({ page }: { page: Page }) {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && /^\/(auth\/)?v1\//.test(path)) writes.push(path);
+  });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'For families' }).click();
+  await expect(page).toHaveURL(/\/privacy#younger-learners$/);
+  await expect(page.getByRole('heading', { name: 'Younger learners' })).toBeInViewport();
+  await expect(page.locator('#younger-learners a[href^="mailto:"]')).toHaveAttribute(
+    'href',
+    'mailto:support@mentroo.com?subject=Child%20privacy%20request',
+  );
+  await page.getByRole('button', { name: 'Draw on this device' }).click();
+  await page.waitForURL('**/local/board?id=*');
+  await boardReady(page);
+  expect(writes).toEqual([]);
+}
+
+test('@webkit families can start a device board without creating an account', startFamilyBoard);
+test('@phone families can start a device board without creating an account', startFamilyBoard);
+
 test('@phone small screens show all policies and require an explicit agreement', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await reviewPages(page);
   await page.goto('/login');
-  const check = page.getByRole('checkbox', { name: /18 or older/ });
+  await expect(page.getByRole('link', { name: 'For families' })).toHaveAttribute(
+    'href',
+    '/privacy#younger-learners',
+  );
+  const check = page.getByRole('checkbox', { name: /I agree to the Terms/ });
   const submit = page.getByRole('button', { name: 'Email me a code' });
   await page.getByLabel('Email').fill('qa@example.com');
   await expect(check).not.toBeChecked();

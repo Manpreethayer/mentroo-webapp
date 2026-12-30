@@ -56,6 +56,10 @@ test('@phone account deletion is isolated in settings and cancel clears confirma
   await expect(menu.getByRole('menuitem', { name: 'Delete account' })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Account settings' }).tap();
   const settings = page.getByRole('dialog', { name: 'Account settings' });
+  await expect(settings.getByRole('link', { name: 'What happens to my data?' })).toHaveAttribute(
+    'href',
+    '/delete-account',
+  );
   await settings.getByRole('button', { name: 'Dark' }).tap();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await settings.getByRole('button', { name: 'Light' }).tap();

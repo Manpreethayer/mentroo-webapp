@@ -1,7 +1,8 @@
 import { LIMITS } from '@mentroo/shared/constants';
 import type { Metadata } from 'next';
 import { LegalPage } from '@/components/landing/legal-page';
-import { LEGAL } from '@/lib/legal';
+import { StartButton } from '@/components/landing/start-button';
+import { contactEmail, LEGAL } from '@/lib/legal';
 export const metadata: Metadata = {
   title: 'Privacy Notice',
   description: 'How Mentroo handles local work, accounts, public pages and deletion.',
@@ -24,18 +25,33 @@ export default function Page() {
           before clearing storage. Accessing the site still generates ordinary network requests.
         </p>
       </section>
+      <section id="younger-learners" className="scroll-mt-24">
+        <h2>Younger learners</h2>
+        <p>
+          If you’re a parent or guardian, review the <a href="/terms">Terms</a>, sign out and draw
+          together on a device board. Keep names, photos and other identifying details out of the
+          drawing. Anyone using this browser profile can open it.
+        </p>
+        <StartButton className="mt-4">Draw on this device</StartButton>
+        <p>
+          No account is needed. The drawing stays in this browser unless someone moves it to an
+          account or exports it. Loading the site still sends technical information such as an IP
+          address to our service providers.
+        </p>
+        <p>
+          Adults must manage accounts and guest sessions. We do not verify age or parental consent.
+          To report a concern or request removal of a child’s information,{' '}
+          <a href={contactEmail('Child privacy request')}>contact us</a> without sending identity
+          documents or copies of sensitive material.
+        </p>
+      </section>
       <section>
-        <h2>Accounts, guests and eligibility</h2>
+        <h2>Accounts and guests</h2>
         <p>
           We use your email for sign-in codes and invitations. We keep your account or guest
           identifier, display name, memberships, last-opened information and sharing preferences to
           provide access and show recent boards. We record the accepted agreement version and time
-          against your identifier. We ask for confirmation that you are 18 or older without asking
-          for your date of birth.
-        </p>
-        <p>
-          Mentroo is for adults. If you believe a child has submitted personal data, please contact
-          us so we can review and remove it where appropriate.
+          against your identifier.
         </p>
       </section>
       <section>
@@ -69,8 +85,13 @@ export default function Page() {
         <p>
           Adding a rich link may send its address, including query parameters, to the linked site
           and fetch its image from a third party. Use public links only. Select Compact or Classic
-          before entering an address to skip the lookup. We store optimised thumbnails. Following an
-          external link takes you to a service with its own privacy rules.
+          before entering an address to skip the lookup. We store optimised thumbnails.
+        </p>
+        <p>
+          When you follow an external link, the destination can receive your IP address and browser
+          details. If you fill out a form or contact a mentor there, the provider handles the
+          information you give them under their own privacy policy. To remove information you
+          submitted there, contact that provider directly.
         </p>
         <p>
           Unpublishing removes the public page and keeps your draft and username. Previously issued
@@ -104,7 +125,9 @@ export default function Page() {
         </p>
       </section>
       <section>
-        <h2>Retention and deletion</h2>
+        <h2 id="retention" className="scroll-mt-24">
+          Retention and deletion
+        </h2>
         <p>
           Account data, drafts, guest records, invitations and memberships are kept while needed for
           access or until removed. You may ask us to remove guest or invitation information even
@@ -130,11 +153,12 @@ export default function Page() {
       <section>
         <h2>Your choices and rights</h2>
         <p>
-          Change your profile, unpublish, remove shares, export drawings, back up device boards or
-          delete your account in settings. For access, a copy, correction, erasure, withdrawal of
-          consent, nomination or a grievance, email{' '}
-          <a href={`mailto:${LEGAL.privacy}`}>{LEGAL.privacy}</a>. Describe your request and the
-          relevant account or public handle. We may ask you to verify your identity. Never send
+          You can change your profile, unpublish your page, revoke sharing, export drawings or back
+          up device boards. Learn how to{' '}
+          <a href="/delete-account">delete your account or request data removal</a>. For access, a
+          copy, correction, erasure, withdrawal of consent, nomination or a grievance, email{' '}
+          <a href={contactEmail('Privacy request')}>{LEGAL.support}</a>. Describe your request and
+          the relevant account or public handle. We may ask you to verify your identity. Never send
           sign-in codes. Withdrawal may prevent us from providing a feature and does not affect
           processing already lawfully completed.
         </p>

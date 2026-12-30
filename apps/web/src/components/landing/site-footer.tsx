@@ -30,6 +30,7 @@ const COLUMNS: { title: string; links: [string, string][] }[] = [
     title: 'Legal',
     links: [
       ['Privacy', '/privacy'],
+      ['Account and data deletion', '/delete-account'],
       ['Terms', '/terms'],
       ['Acceptable use', '/acceptable-use'],
       ['Security', '/security'],

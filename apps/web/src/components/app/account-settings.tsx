@@ -100,7 +100,15 @@ export function AccountSettings({
           <section className="min-w-0 border-t pt-4">
             <h3 className="font-medium">Account deletion</h3>
             <p className="mt-1.5 text-muted-foreground text-sm">
-              Removes your account and its boards forever.
+              Permanently removes your account, cloud boards, collections and page.{' '}
+              <a
+                href="/delete-account"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-2"
+              >
+                What happens to my data?
+              </a>
             </p>
             <Button variant="destructive" className="mt-3 h-10" onClick={() => setDeleting(true)}>
               <Trash2 /> Delete account

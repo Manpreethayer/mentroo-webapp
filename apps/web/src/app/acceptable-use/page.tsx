@@ -23,6 +23,18 @@ export default function Page() {
         </p>
       </section>
       <section>
+        <h2>Mentoring and professional claims</h2>
+        <p>
+          Describe your experience and qualifications accurately. Do not invent credentials,
+          testimonials or affiliations, or present yourself as verified by Mentroo.
+        </p>
+        <p>
+          Do not offer fake mentoring sessions, hide fees or use false promises of a job, admission
+          or exam results to obtain money or personal information. These rules also apply when you
+          use a Mentroo profile, board or invitation to direct people elsewhere.
+        </p>
+      </section>
+      <section>
         <h2>Prohibited activity</h2>
         <ul>
           <li>

@@ -1,5 +1,5 @@
 /** Bump when terms, eligibility or the privacy notice materially change. */
-export const AGREEMENT_VERSION = '2026-12-20.1';
+export const AGREEMENT_VERSION = '2026-12-30.4';
 
 /*
  * Plain values, apart from the schemas: pages that only need a number shouldn't download zod.

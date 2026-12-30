@@ -150,14 +150,13 @@ describe.skipIf(!pg)('api', async () => {
       needsAgreement.add(id);
       const body = {
         version: AGREEMENT_VERSION,
-        adult: true,
         acceptTerms: true,
         readPrivacy: true,
       };
       const submit = (data: object) => me('POST', '/me/agreement', data);
       expect((await me('GET', '/me')).body.error).toBe('agreement_required');
       for (const patch of [
-        { adult: false },
+        { adult: true },
         { acceptTerms: false },
         { readPrivacy: false },
         { version: 'old' },

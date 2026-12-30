@@ -48,7 +48,6 @@ it('submits the current version only after review, then retries for the original
   expect(init?.method).toBe('POST');
   expect(JSON.parse(String(init?.body))).toEqual({
     version: AGREEMENT_VERSION,
-    adult: true,
     acceptTerms: true,
     readPrivacy: true,
   });

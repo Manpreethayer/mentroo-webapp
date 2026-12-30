@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import robots from '../src/app/robots';
+import legal from '../src/lib/legal-config.json';
 
 vi.mock('@sentry/nextjs', () => ({ withSentryConfig: (config: unknown) => config }));
 
@@ -21,6 +22,28 @@ afterEach(() => {
 
 it('blocks a draft even when all public settings are present', async () => {
   vi.doMock('../src/lib/legal-config.json', () => ({ default: { draft: true } }));
+  await expect(import('../next.config')).rejects.toThrow('Production requires approved policies');
+});
+
+it('keeps the public policy configuration limited to brand details', async () => {
+  expect(Object.keys(legal).sort()).toEqual([
+    'country',
+    'draft',
+    'effective',
+    'support',
+    'updated',
+  ]);
+  expect(legal.support).toBe('support@mentroo.com');
+  await expect(import('../next.config')).resolves.toHaveProperty('default');
+});
+
+it.each([
+  { country: '' },
+  { effective: '' },
+  { support: 'missing' },
+  { support: 'other@example.com' },
+])('rejects incomplete production contact and policy details %j', async (change) => {
+  vi.doMock('../src/lib/legal-config.json', () => ({ default: { ...legal, ...change } }));
   await expect(import('../next.config')).rejects.toThrow('Production requires approved policies');
 });
 

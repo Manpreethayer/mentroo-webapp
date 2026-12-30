@@ -1,8 +1,6 @@
 name: Deploy environment
 
 # Reusable: deploys one already-built commit to one environment (dev, qa or prod).
-# Every environment runs the same AWS architecture and is deployed by this same job, so
-# what's verified in QA is exactly what reaches production.
 #
 # Variables/secrets live on the GitHub Environment and are written by Terraform
 # (mentroo-infra). Production only runs from the manual "Release to production" workflow.
@@ -30,6 +28,10 @@ env:
 
 jobs:
   deploy:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.environment == 'dev' || inputs.environment == 'qa' ||
+       (inputs.environment == 'prod' && github.event_name == 'workflow_dispatch'))
     name: Deploy to ${{ inputs.environment }}
     runs-on: ubuntu-latest
     environment:
@@ -41,19 +43,27 @@ jobs:
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected a full 40-character commit SHA"; exit 1; }
 
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.sha }}
-
-      - name: Require hosted QA and legal sign-off for this production revision
+      - name: Require release and legal sign-off for this production revision
         if: inputs.environment == 'prod'
         env:
           APPROVED_SHA: ${{ vars.LAUNCH_APPROVED_SHA }}
         run: |
-          [[ "$APPROVED_SHA" == "$SHA" ]] || { echo "::error::Complete the hosted checklist and set LAUNCH_APPROVED_SHA on prod to this full SHA"; exit 1; }
+          [[ "$APPROVED_SHA" == "$SHA" ]] || { echo "::error::Complete the release checklist and set LAUNCH_APPROVED_SHA on prod to this full SHA"; exit 1; }
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Reject draft policies before contacting AWS
+        if: inputs.environment == 'prod'
+        run: |
+          jq -e '.draft == false' apps/web/src/lib/legal-config.json >/dev/null \
+            || { echo "::error::Production policies have not been approved"; exit 1; }
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
+          mask-aws-account-id: true
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
@@ -80,7 +90,7 @@ jobs:
               echo "$svc already in ECR (tags are immutable)"; continue
             fi
             docker buildx imagetools create --tag "$target" "ghcr.io/${owner}/mentroo-${svc}:${SHA}"
-            echo "promoted $svc → $target"
+            echo "Promoted $svc"
           done
         env:
           ECR_REPO_API: ${{ vars.ECR_REPO_API }}
@@ -161,7 +171,7 @@ jobs:
             echo "$arn" > "$RUNNER_TEMP/arn-$svc"
             aws ecs update-service --cluster "${{ vars.ECS_CLUSTER }}" --service "$svc" \
               --task-definition "$arn" > /dev/null
-            echo "deploying $svc → $arn"
+            echo "Deploying $svc"
           }
           deploy api   "${{ vars.ECR_REPO_API }}"
           deploy collab "${{ vars.ECR_REPO_COLLAB }}"

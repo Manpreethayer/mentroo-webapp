@@ -42,7 +42,7 @@ test('a blocked verification widget never submits an empty code request', async 
   await page.clock.install();
   await page.goto('/login');
   await page.getByLabel('Email').fill('blocked@example.com');
-  await page.getByRole('checkbox', { name: /18 or older/ }).check();
+  await page.getByRole('checkbox', { name: /I agree to the Terms/ }).check();
   const submit = page.getByRole('button', { name: 'Email me a code' });
   await submit.click();
   await expect(submit).toBeDisabled();
@@ -54,7 +54,7 @@ test('a blocked verification widget never submits an empty code request', async 
 
 test('submits the email filled by the browser without a change event', async ({ page }) => {
   await page.goto('/login');
-  await page.getByRole('checkbox', { name: /18 or older/ }).check();
+  await page.getByRole('checkbox', { name: /I agree to the Terms/ }).check();
   const submit = page.getByRole('button', { name: 'Email me a code' });
   await expect(submit).toBeEnabled();
   const email = 'autofill@example.com';

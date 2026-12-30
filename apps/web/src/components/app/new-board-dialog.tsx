@@ -157,7 +157,15 @@ export function NewBoardDialog({
           )}
           {!signedIn && (
             <p className="text-xs text-muted-foreground">
-              Ages 18+ ·{' '}
+              <a
+                href="/privacy#younger-learners"
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                For families
+              </a>{' '}
+              ·{' '}
               <a href="/terms" target="_blank" rel="noreferrer" className="underline">
                 Terms
               </a>{' '}

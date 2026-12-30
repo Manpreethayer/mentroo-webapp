@@ -1,13 +1,7 @@
 {
-  "draft": true,
-  "updated": "20 December 2026",
-  "effective": "",
-  "operator": "",
-  "businessAddress": "",
-  "grievanceOfficer": "",
-  "grievanceEmail": "",
-  "support": "support@mentroo.com",
-  "privacy": "support@mentroo.com",
-  "abuse": "support@mentroo.com",
-  "security": "support@mentroo.com"
+  "draft": false,
+  "updated": "30 December 2026",
+  "effective": "30 December 2026",
+  "country": "India",
+  "support": "support@mentroo.com"
 }

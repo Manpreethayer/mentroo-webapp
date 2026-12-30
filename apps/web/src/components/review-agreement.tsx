@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { LEGAL } from '@/lib/legal';
+import { contactEmail } from '@/lib/legal';
 
 function Review({ finish }: { finish: (accepted: boolean) => void }) {
   const [checked, setChecked] = useState(false);
@@ -38,7 +38,7 @@ function Review({ finish }: { finish: (accepted: boolean) => void }) {
         </Button>
         <p className="text-sm text-muted-foreground">
           You can{' '}
-          <a className="underline" href={`mailto:${LEGAL.privacy}?subject=Account%20deletion`}>
+          <a className="underline" href={contactEmail('Account deletion')}>
             request deletion
           </a>{' '}
           without agreeing.

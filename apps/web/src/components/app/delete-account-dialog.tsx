@@ -65,8 +65,8 @@ export function DeleteAccountDialog({
           <DialogHeader>
             <DialogTitle>Delete your account?</DialogTitle>
             <DialogDescription>
-              All your account data will be erased. People you invited will lose access to your
-              boards. This can’t be undone.
+              Your cloud boards, collections and page will be removed. People you invited will lose
+              access. Device boards and independent copies remain. This can’t be undone.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">

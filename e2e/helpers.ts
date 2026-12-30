@@ -48,7 +48,7 @@ export async function signIn(page: Page, email = `e2e-${randomUUID().slice(0, 8)
   // WebKit can replace the input on hydration. Retry filling only, never the submission.
   await expect(async () => {
     await page.getByLabel('Email').fill(email);
-    await page.getByRole('checkbox', { name: /18 or older/ }).check();
+    await page.getByRole('checkbox', { name: /I agree to the Terms/ }).check();
     await expect(submit).toBeEnabled({ timeout: 1000 });
   }).toPass({ timeout: 15000 });
   await submit.click();
