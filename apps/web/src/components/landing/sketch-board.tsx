@@ -56,6 +56,17 @@ function paint(ink: string, marker: boolean) {
   };
 }
 
+// A fast stroke can start Chromium's fling detection and swallow the next button tap.
+// Pointer events handle drawing. Cancel native touch gestures only on the pad itself.
+function bindSketchTouch(pad: SVGSVGElement | null) {
+  if (!pad) return;
+  const preventGesture = (event: TouchEvent) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  pad.addEventListener('touchstart', preventGesture, { passive: false });
+  return () => pad.removeEventListener('touchstart', preventGesture);
+}
+
 /** The current polyline is updated directly. React only commits completed gestures. */
 export function SketchBoard() {
   const sketch = useContext(SketchContext);
@@ -264,6 +275,7 @@ export function SketchBoard() {
         <div className="relative h-[clamp(13rem,35vw,22rem)] bg-[radial-gradient(var(--border)_1.2px,transparent_1.2px)] [background-size:20px_20px]">
           {!strokes.length && !dragging && <SketchHint />}
           <svg
+            ref={bindSketchTouch}
             role="application"
             aria-label="Sketch pad. Draw with a mouse, finger or pen."
             tabIndex={-1}
