@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { boardReady, signIn } from './helpers';
+import { hasInk, signIn } from './helpers';
 
 async function reviewPages(page: Page) {
   for (const path of [
@@ -80,7 +80,15 @@ async function startFamilyBoard({ page }: { page: Page }) {
   );
   await page.getByRole('button', { name: 'Draw on this device' }).click();
   await page.waitForURL('**/local/board?id=*');
-  await boardReady(page);
+  // Production has no Excalidraw debug handle. Verify a family can actually draw.
+  await expect(page.locator('canvas.excalidraw__canvas.interactive')).toBeVisible();
+  await expect.poll(() => hasInk(page)).toBe(false);
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.mouse.move(120, 250);
+  await page.mouse.down();
+  await page.mouse.move(200, 310, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => hasInk(page)).toBe(true);
   expect(writes).toEqual([]);
 }
 
