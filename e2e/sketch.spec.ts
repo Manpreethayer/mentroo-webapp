@@ -129,8 +129,14 @@ test('@phone a finger stroke survives moving into a board', async ({ page }) => 
   });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect(pad.locator('[data-stroke]')).toHaveCount(1);
-  await button(page, 'Keep drawing').first().tap();
-  await page.waitForURL('**/local/board?id=*');
+  // The hero and footer also say "Keep drawing". Tap the control next to the sketch.
+  const keepDrawing = page
+    .getByRole('region', { name: 'Try the whiteboard' })
+    .getByRole('button', { name: 'Keep drawing', exact: true });
+  await keepDrawing.scrollIntoViewIfNeeded();
+  await expect(keepDrawing).toBeInViewport({ ratio: 1 });
+  await keepDrawing.tap();
+  await expect(page).toHaveURL(/\/local\/board\?id=[\w-]+$/);
   await boardReady(page);
   await expect.poll(() => shapes(page)).toBe(1);
 });

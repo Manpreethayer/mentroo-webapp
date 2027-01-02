@@ -23,6 +23,20 @@ export async function testDatabase(
   const admin = postgres(ADMIN, { max: 1, connect_timeout: 3, onnotice: () => {} });
   const db = `mentroo_test_${name}`;
   try {
+    // Migration 0001 expects Supabase's roles even on vanilla Postgres. Roles are
+    // cluster-wide, so serialize setup on the shared admin DB across test workers.
+    await admin.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtext('mentroo_test_roles'))`;
+      await tx`
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
+            CREATE ROLE anon NOLOGIN;
+          END IF;
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
+            CREATE ROLE authenticated NOLOGIN;
+          END IF;
+        END $$`;
+    });
     await admin.unsafe(`drop database if exists ${db} with (force)`);
     await admin.unsafe(`create database ${db}`);
   } catch (err) {
